@@ -51,6 +51,11 @@ test('patrimônio soma contas e investimentos, desconta cartões e separa outra 
   const p = n.patrimonio([{ tipo: 'BANK', saldo: 1000, ativa: 1, moeda: 'BRL' }, { tipo: 'CREDIT', saldo: 300, ativa: 1, moeda: 'BRL' }, { tipo: 'BANK', saldo: 999, ativa: 0, moeda: 'BRL' }, { tipo: 'BANK', saldo: 50, ativa: 1, moeda: 'USD' }], [{ saldo: 5000, moeda: 'BRL' }]);
   assert.deepEqual([p.total, p.foraDaSoma], [5700, 1]);
 });
+test('bens entram no patrimônio só pela parte já paga, e uma dívida maior que o valor diminui o total', () => {
+  const conta = [{ tipo: 'BANK', saldo: 1000, ativa: 1, moeda: 'BRL' }];
+  const p = n.patrimonio(conta, [], [{ valor: 50000000, divida: 20000000 }, { valor: 7000000, divida: 0 }]); assert.deepEqual([p.bens, p.total], [37000000, 37001000]);
+  assert.equal(n.patrimonio(conta, [], [{ valor: 5000, divida: 8000 }]).total, -2000); assert.equal(n.patrimonio(conta, []).total, 1000);
+});
 test('orçamento e metas', () => {
   const e = com([t('2026-12-02', -30000, 'mercado')], { orcamentos: [{ categoriaId: 'mercado', limite: 25000 }, { categoriaId: 'lazer', limite: 10000 }] });
   const o = n.acompanharOrcamentos(e, '2026-12', HOJE);

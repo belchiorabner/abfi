@@ -97,7 +97,7 @@ test('primeira sincronização: sinais, páginas, fatura paga e investimentos', 
   const r = resumoDoMes(e.lancamentos, '2026-12', HOJE);
   assert.deepEqual([r.entrou, r.saiu], [500000, 12010 + 20000 + 9000]);
   assert.equal(e.investimentos.length, 501); assert.equal(e.investimentos[0].saldo, 1050);
-  assert.deepEqual(e.historico, [{ data: HOJE, contas: 150055, cartoes: 80000, investimentos: 501 * 1050 }]);
+  assert.deepEqual(e.historico, [{ data: HOJE, contas: 150055, cartoes: 80000, investimentos: 501 * 1050, bens: 0 }]);
   assert.equal(e.contas.find((c) => c.id === 'cartao').vencimento, '2027-01-10');
 });
 test('repetir a sincronização não duplica nem perde o que você editou', async () => {

@@ -74,6 +74,7 @@ async function percurso({ b, criar }, noMeio = () => {}) {
     await api.atender('PATCH', '/api/lancamentos/d', { categoriaId: 'lazer', descricao: 'Presente', nota: 'é "aspas"', ignorada: false });
     await api.atender('POST', '/api/regras', { texto: 'Compra c', categoriaId: 'mercado' }); await api.atender('PUT', '/api/orcamentos/mercado', { limite: 5000 });
     await api.atender('POST', '/api/metas', { nome: 'Reserva', alvo: 100000, prazo: '2027-12-31' }); await api.atender('POST', '/api/investimentos', { nome: 'Bitcoin', subtipo: 'CRYPTO', saldo: 50000, aplicado: 60000 });
+    await api.atender('POST', '/api/bens', { tipo: 'IMOVEL', nome: `Casa "D'Ávila"`, valor: 50000000, divida: 20000000 });
     await api.atender('POST', '/api/categorias', { nome: 'Pets', tipo: 'despesa' }); await tentar('POST', '/api/lancamentos', { itens: [{ contaId: 'banco', data: HOJE, descricao: 'x', valor: 1, categoriaId: 'lazer' }] });
     await tentar('POST', '/api/lancamentos', { itens: [{ contaId: 'c-carteira', data: HOJE, descricao: 'some', valor: 1, categoriaId: 'lazer' }, { contaId: 'c-carteira', data: '2026-13-01', descricao: 'x', valor: 1, categoriaId: 'lazer' }] });
     noMeio(); await api.atender('POST', '/api/sincronizar', {}); await foto();
@@ -90,9 +91,29 @@ test('servidor e iPhone chegam exatamente ao mesmo estado', async () => {
   assert.deepEqual(a, s);
   const [um, dois, tres] = a.fotos;
   assert.equal(um.transacoes.length, 7); assert.equal(um.investimentos.length, 503); assert.equal(um.transacoes.filter((t) => t.pareada).length, 2);
-  assert.equal(dois.transacoes.length, 10); assert.equal(dois.transacoes.find((t) => t.id === 'd').descricaoUsuario, 'Presente'); assert.equal(dois.historico.length, 1);
+  assert.equal(dois.transacoes.length, 10); assert.equal(dois.transacoes.find((t) => t.id === 'd').descricaoUsuario, 'Presente'); assert.equal(dois.historico.length, 1); assert.equal(dois.historico[0].bens, 30000000); assert.equal(dois.bens[0].avaliadoEm, HOJE);
   assert.deepEqual([tres.transacoes.length, tres.investimentos.length, tres.faturas.length, tres.contas.length], [3, 1, 0, 1]);
   assert.match(a.recusas[0], /recusou o acesso/); assert.match(a.recusas[1], /não encontrou este itemId/); assert.ok(!a.recusas.includes('passou'));
+});
+
+test('bens: valida, só muda a data quando o valor muda e, ao excluir, corrige o ponto do dia', async () => {
+  for (const { b } of [noServidor(), await noAparelho()]) {
+    let dia = '2026-12-20'; const api = criarApi({ b, criarCliente: null, hoje: () => dia }), ler = () => api.atender('GET', '/api/estado', {}), carro = { tipo: 'VEICULO', nome: 'Carro', valor: 7000000 };
+    for (const ruim of [{ tipo: 'toString' }, { tipo: undefined }, { nome: ' ' }, { valor: 0 }, { valor: 1.5 }, { valor: '7' }, { divida: -1 }]) await assert.rejects(api.atender('POST', '/api/bens', { ...carro, ...ruim }), (e) => e.status === 400, JSON.stringify(ruim));
+    await api.atender('POST', '/api/bens', carro); let e = await ler(); const { id } = e.bens[0]; assert.deepEqual([e.bens.length, e.bens[0].divida, e.historico[0].bens], [1, 0, 7000000]);
+    dia = '2026-12-21'; await api.atender('PATCH', `/api/bens/${id}`, { ...carro, nome: 'Carro azul' }); e = await ler(); assert.deepEqual([e.bens[0].nome, e.bens[0].avaliadoEm], ['Carro azul', '2026-12-20']);
+    await api.atender('PATCH', `/api/bens/${id}`, { ...carro, divida: 1000000 }); e = await ler(); assert.deepEqual([e.bens[0].avaliadoEm, e.historico.map((h) => h.bens)], ['2026-12-21', [7000000, 6000000]]);
+    await api.atender('DELETE', `/api/bens/${id}`, {}); e = await ler(); assert.deepEqual([e.bens.length, e.historico.map((h) => h.bens)], [0, [7000000, 0]]);
+    await assert.rejects(api.atender('PATCH', '/api/bens/nada', carro), (x) => x.status === 404); await assert.rejects(api.atender('DELETE', '/api/bens/nada', {}), (x) => x.status === 404);
+  }
+});
+
+test('dados da versão 1.2, sem bens, abrem na nova sem perder nada', async () => {
+  const motor = await abrirMotor(undefined, SQL);
+  motor.exec("CREATE TABLE historico (data TEXT PRIMARY KEY, contas INTEGER NOT NULL, cartoes INTEGER NOT NULL, investimentos INTEGER NOT NULL); INSERT INTO historico VALUES ('2026-12-19', 100, 20, 300)");
+  const novo = await abrirMotor(motor.exportar(), SQL); criarBanco(novo); const b = criarBanco(novo); iniciar(b); // duas vezes, como em duas aberturas
+  b.gravar('bens', { id: 'b', tipo: 'OUTRO', nome: 'Joia', valor: 900, avaliadoEm: HOJE });
+  assert.deepEqual((await criarApi({ b, hoje: () => HOJE }).atender('GET', '/api/estado', {})).historico, [{ data: '2026-12-19', contas: 100, cartoes: 20, investimentos: 300, bens: 0 }, { data: HOJE, contas: 0, cartoes: 0, investimentos: 0, bens: 900 }]);
 });
 
 test('desconectar durante a leitura não traz o banco de volta', async () => {

@@ -99,16 +99,20 @@ export function despesasPorCategoria(lancamentos, mes, hoje) {
 }
 
 /* ---------- patrimônio ---------- */
-export function patrimonio(contas, investimentos) {
+export const TIPOS_DE_BEM = { IMOVEL: 'Imóvel', VEICULO: 'Veículo', OUTRO: 'Outro' };
+/** De um bem financiado, só a parte já paga é patrimônio. */
+export const liquido = (bem) => bem.valor - bem.divida;
+export function patrimonio(contas, investimentos, bens = []) {
   const c = contas.filter((x) => x.ativa && x.moeda === 'BRL');
   const i = investimentos.filter((x) => x.moeda === 'BRL');
   const r = {
     contas: soma(c.filter((x) => x.tipo === 'BANK'), (x) => x.saldo),
     cartoes: soma(c.filter((x) => x.tipo === 'CREDIT'), (x) => x.saldo),
     investimentos: soma(i, (x) => x.saldo),
+    bens: soma(bens, liquido),
     foraDaSoma: contas.filter((x) => x.ativa && x.moeda !== 'BRL').length + investimentos.length - i.length,
   };
-  return { ...r, total: r.contas + r.investimentos - r.cartoes };
+  return { ...r, total: r.contas + r.investimentos + r.bens - r.cartoes };
 }
 
 /* ---------- planejamento ---------- */

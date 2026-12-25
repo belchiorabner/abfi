@@ -1,6 +1,6 @@
 # AbFi
 
-App de finanças pessoais no estilo do Mobills: contas, cartões, orçamento, metas e investimentos, com os dados chegando pelo Open Finance. Roda no seu computador ou inteiro dentro do iPhone.
+App de finanças pessoais no estilo do Mobills: contas, cartões, orçamento, metas, investimentos e bens, com os dados chegando pelo Open Finance. Roda no seu computador ou inteiro dentro do iPhone.
 
 ## Começar no computador
 
@@ -34,6 +34,7 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 - **Compras no cartão contam no mês da compra**, e parcelas, no mês de cada parcela.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
 - **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
+- **Imóveis, veículos e outros bens** você cadastra em Bens, no Resumo, e atualiza quando o valor mudar. Se houver financiamento, só a parte já paga entra no patrimônio. Incluir ou reavaliar um bem também move a linha de evolução.
 - **A evolução do patrimônio** começa no dia em que você passa a usar o app: o Open Finance não informa saldos passados.
 
 ## No iPhone

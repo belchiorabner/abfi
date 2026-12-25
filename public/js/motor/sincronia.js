@@ -110,6 +110,7 @@ export function contasComSaldo(b, hoje) {
 
 /** Uma foto do patrimônio por dia: é ela que desenha a linha de evolução. */
 export function registrarDia(b, hoje) {
-  const p = patrimonio(contasComSaldo(b, hoje), b.todos('SELECT * FROM investimentos'));
-  if (p.contas || p.cartoes || p.investimentos) b.gravar('historico', { data: hoje, contas: p.contas, cartoes: p.cartoes, investimentos: p.investimentos }, 'data');
+  const p = patrimonio(contasComSaldo(b, hoje), b.todos('SELECT * FROM investimentos'), b.todos('SELECT * FROM bens'));
+  // Tudo zerado só vira ponto se hoje já tem um: assim, excluir o que entrou por engano também corrige a linha.
+  if (p.contas || p.cartoes || p.investimentos || p.bens || b.um('SELECT 1 AS sim FROM historico WHERE data = ?', hoje)) b.gravar('historico', { data: hoje, contas: p.contas, cartoes: p.cartoes, investimentos: p.investimentos, bens: p.bens }, 'data');
 }

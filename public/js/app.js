@@ -16,7 +16,7 @@ const ui = { mes: n.mesDe(hoje), limite: 150, filtro: { busca: '', conta: '', ca
 /* ---------- peças ---------- */
 // O ábaco da marca. Aqui ele é de uma cor só: dentro do app, vermelho quer dizer que algo pede atenção.
 const MARCA = html`<svg class="simbolo" viewBox="92 98 328 308" aria-hidden="true"><path d="M138 98h16v282h-16zM248 98h16v282h-16zM358 98h16v282h-16z"/><rect x="92" y="380" width="328" height="26" rx="13"/><rect x="98" y="304" width="96" height="64" rx="32"/><rect x="208" y="304" width="96" height="64" rx="32"/><rect x="208" y="228" width="96" height="64" rx="32"/><rect x="318" y="304" width="96" height="64" rx="32"/><rect x="318" y="228" width="96" height="64" rx="32"/><rect x="318" y="152" width="96" height="64" rx="32"/></svg>AbFi`;
-const grande = (c) => html`<p class="maior">${c < 0 ? '−' : ''}<small>R$</small>${dinheiro(Math.abs(c)).replace(/^R\$\s/, '')}</p>`;
+const grande = (c) => { const v = dinheiro(Math.abs(c)).replace(/^R\$\s/, ''); return html`<p class="maior ${v.length > 12 ? 'longo' : ''}">${c < 0 ? '−' : ''}<small>R$</small>${v}</p>`; };
 const trio = (r, terceiro = 'Resultado') => html`<dl class="trio"><div><dt>Entrou</dt><dd>${dinheiro(r.entrou)}</dd></div><div><dt>Saiu</dt><dd>${dinheiro(r.saiu)}</dd></div><div><dt>${terceiro}</dt><dd class="${r.resultado < 0 ? 'alerta' : ''}">${dinheiro(r.resultado)}</dd></div></dl>`;
 const barra = (f) => html`<div class="medidor"><i style="width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%"></i></div>`;
 const navMes = () => html`<div class="mes-nav"><button data-mes="-1" aria-label="Mês anterior">‹</button><b>${inicial(mesLongo(ui.mes))}</b><button data-mes="1" aria-label="Próximo mês">›</button></div>`;
@@ -30,6 +30,10 @@ function linhaConta(c) {
   const conteudo = html`<span class="nome">${c.nome}</span><span class="valor ${c.saldo < 0 ? 'alerta' : ''}">${dinheiro(c.saldo, c.moeda)}</span><span class="sub">${juntar(c.instituicao ?? 'Manual', c.final && `final ${c.final}`, c.aplicacaoAutomatica > 0 && `mais ${dinheiro(c.aplicacaoAutomatica)} em aplicação automática, fora da soma`)}</span>`;
   return html`<li>${c.origem === 'manual' ? html`<button class="item" data-conta="${c.id}">${conteudo}</button>` : html`<div class="item">${conteudo}</div>`}</li>`;
 }
+function linhaBem(x) {
+  const v = n.liquido(x);
+  return html`<li><button class="item" data-bem="${x.id}"><span class="nome">${x.nome}</span><span class="valor ${v < 0 ? 'alerta' : ''}">${dinheiro(v)}</span><span class="sub" style="grid-column:1/-1">${juntar(n.TIPOS_DE_BEM[x.tipo], x.divida > 0 && `vale ${dinheiro(x.valor)}, falta pagar ${dinheiro(x.divida)}`, `valor de ${dataCurta(x.avaliadoEm)}`)}</span></button></li>`;
+}
 const opcoes = (lista, atual) => lista.map(([v, nome]) => html`<option value="${v}" ${v === atual ? html`selected` : ''}>${nome}</option>`);
 function opcoesCategoria(atual, filtro = () => true) {
   const grupos = { despesa: 'Despesas', receita: 'Receitas', misto: 'Entrada ou saída', neutro: 'Fora das somas' };
@@ -39,20 +43,21 @@ function opcoesCategoria(atual, filtro = () => true) {
 /* ---------- telas ---------- */
 const telas = {
   resumo() {
-    const p = n.patrimonio(e.contas, e.investimentos), mes = n.resumoDoMes(e.lancamentos, ui.mes, hoje), serie = n.serieMensal(e.lancamentos, ui.mes, 6, hoje);
+    const p = n.patrimonio(e.contas, e.investimentos, e.bens), mes = n.resumoDoMes(e.lancamentos, ui.mes, hoje), serie = n.serieMensal(e.lancamentos, ui.mes, 6, hoje);
     const categorias = n.despesasPorCategoria(e.lancamentos, ui.mes, hoje), maior = Math.max(1, ...categorias.map((c) => c.total)), avisos = n.avisos(e, hoje, dinheiro, dataCurta);
-    const historico = e.historico.map((h) => ({ data: h.data, valor: h.contas + h.investimentos - h.cartoes })), contas = e.contas.filter((c) => c.ativa && c.tipo === 'BANK');
+    const historico = e.historico.map((h) => ({ data: h.data, valor: h.contas + h.investimentos + h.bens - h.cartoes })), contas = e.contas.filter((c) => c.ativa && c.tipo === 'BANK');
     const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`].filter(Boolean).join(' e ');
     return {
       corpo: html`${cabecalho('Resumo', html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
-      <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
-        <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
+      <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>${e.bens.length > 0 && html`<p class="suave pequeno">Incluir ou reavaliar um bem também move a linha.</p>`}` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
+        <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Bens</dt><dd>${dinheiro(p.bens)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
       ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Pede atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
       <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${futuro && html`<p class="suave pequeno" style="margin:-10px 0 18px">Ainda previsto: ${futuro}.</p>`}
           <div class="grafico" id="g-meses"></div><p class="legenda"><span class="l-entrou">Entrou</span><span>Saiu</span></p>
           <details><summary>Ver em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th></tr></thead><tbody>${serie.map((s) => html`<tr><td>${mesLongo(s.mes)}</td><td>${dinheiro(s.entrou)}</td><td>${dinheiro(s.saiu)}</td><td>${dinheiro(s.resultado)}</td></tr>`)}</tbody></table></div></details></div>
         <div><div class="topo"><h2>Para onde foi em ${nomeDoMes(ui.mes)}</h2></div>${categorias.length ? html`<ul class="rank">${categorias.slice(0, 9).map((c) => html`<li><div class="rotulo"><span>${c.categoria.nome}</span><span>${dinheiro(c.total)}<em>${mes.saiu > 0 && c.total > 0 ? porcento(c.total / mes.saiu) : ''}</em></span></div>${barra(c.total / maior)}</li>`)}</ul>` : html`<p class="vazio">Nenhuma despesa em ${mesLongo(ui.mes)}.</p>`}</div></section>
-      <section class="faixa duas"><div><div class="topo"><h2>Contas</h2><button class="elo" data-acao="nova-conta">Adicionar conta manual</button></div>${contas.length ? html`<ul class="lista">${contas.map(linhaConta)}</ul>` : html`<p class="vazio">Nenhuma conta ainda.</p>`}</div>
+      <section class="faixa duas"><div><div class="topo"><h2>Contas</h2><button class="elo" data-acao="nova-conta">Adicionar conta manual</button></div>${contas.length ? html`<ul class="lista">${contas.map(linhaConta)}</ul>` : html`<p class="vazio">Nenhuma conta ainda.</p>`}
+          <div class="topo bens"><h2>Bens</h2><button class="elo" data-acao="novo-bem">Adicionar bem</button></div>${e.bens.length ? html`<ul class="lista">${e.bens.map(linhaBem)}</ul>` : html`<p class="vazio">Imóveis, veículos e o que mais fizer parte do seu patrimônio.</p>`}</div>
         <div><div class="topo"><h2>Últimos lançamentos</h2><a class="elo" href="#extrato">Ver extrato</a></div>${e.lancamentos.length ? html`<ul class="lista">${e.lancamentos.filter((l) => l.data <= hoje).slice(0, 7).map((l) => linhaLancamento(l, true))}</ul>` : html`<div class="vazio">Conecte um banco para trazer o extrato, ou registre o primeiro lançamento à mão.<br><a class="botao" href="#conexoes">Conectar banco</a></div>`}</div></section>`,
       depois() { if (historico.length > 1) linha($('#g-patrimonio'), historico, 'Patrimônio'); barras($('#g-meses'), serie); },
     };
@@ -107,7 +112,7 @@ const telas = {
         <div><h2 class="topo">Próximos vencimentos</h2>${vencem.length ? html`<ul class="lista">${vencem.map((i) => html`<li><div class="item"><span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${n.descreverTaxa(i)}</span><span class="sub">${dataCurta(i.vencimento)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma posição com vencimento.</p>`}</div></section>
       <section class="faixa"><h2 class="topo">Posições</h2><ul class="lista">${lista.map((i) => { const c = html`<span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${juntar(n.classeDe(i), i.instituicao, n.descreverTaxa(i), i.vencimento && `vence em ${dataCurta(i.vencimento)}`)}</span><span class="sub ${i.resultado < 0 ? 'alerta' : ''}">${i.resultado != null ? comSinal(i.resultado, i.moeda) : ''}</span>`; return html`<li>${i.origem === 'manual' ? html`<button class="item" data-posicao="${i.id}">${c}</button>` : html`<div class="item">${c}</div>`}</li>`; })}</ul>
         <p class="suave pequeno" style="margin-top:14px;max-width:72ch">Nas posições conectadas, o saldo e o resultado são os que a instituição informa, e o cálculo do resultado varia entre elas. Confira o informe oficial antes de usar em imposto.</p></section>`
-      : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance, como cripto e imóveis, você adiciona à mão.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
+      : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance, como cripto, você adiciona à mão. Imóveis e veículos ficam em Bens, no Resumo.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
       depois() { if (temHistorico && lista.length) linha($('#g-investimentos'), historico, 'Investimentos'); },
     };
   },
@@ -221,10 +226,15 @@ function editarPosicao(i) {
   abrir(i ? 'Atualizar posição' : 'Adicionar posição', html`${campoTexto('nome', 'Nome', i?.nome)}<div class="par"><label>Classe<select id="d-subtipo" name="subtipo">${opcoes(classes, i?.subtipo)}</select></label>${campoTexto('instituicao', 'Onde está (opcional)', i?.instituicao ?? '', 60)}</div><div class="par">${campoValor('saldo', 'Valor hoje', i ? paraCampo(i.saldo) : '')}${campoValor('aplicado', 'Valor aplicado (opcional)', paraCampo(i?.aplicado))}</div><label>Vencimento (opcional)<input id="d-vencimento" type="date" name="vencimento" value="${i?.vencimento}"></label><p class="suave pequeno">Posições manuais não se atualizam sozinhas: volte aqui quando o valor mudar.</p>`,
     (d) => enviar(i ? 'PATCH' : 'POST', i ? `investimentos/${i.id}` : 'investimentos', { nome: d.nome, subtipo: d.subtipo, instituicao: d.instituicao, saldo: exigirValor(d.saldo, 'o valor de hoje', 0), aplicado: valorOpcional(d.aplicado, 'o valor aplicado'), vencimento: d.vencimento || null }, 'Posição salva'), { excluir: i && ['Excluir', () => enviar('DELETE', `investimentos/${i.id}`, {}, 'Posição excluída')] });
 }
+function editarBem(x) {
+  abrir(x ? 'Atualizar bem' : 'Adicionar bem', html`<div class="escolha" role="radiogroup" aria-label="Tipo">${Object.entries(n.TIPOS_DE_BEM).map(([v, t]) => html`<label>${t}<input type="radio" name="tipo" value="${v}" ${(x?.tipo ?? 'IMOVEL') === v ? html`checked` : ''}></label>`)}</div>${campoTexto('nome', 'Nome', x?.nome)}
+    <div class="par">${campoValor('valor', 'Valor hoje', x ? paraCampo(x.valor) : '')}${campoValor('divida', 'Falta pagar (opcional)', x?.divida ? paraCampo(x.divida) : '')}</div><p class="suave pequeno">Se for financiado, informe quanto falta pagar: só a diferença entra no patrimônio. O valor não se atualiza sozinho, então volte aqui quando ele mudar.</p>`,
+    (d) => enviar(x ? 'PATCH' : 'POST', x ? `bens/${x.id}` : 'bens', { tipo: d.tipo, nome: d.nome, valor: exigirValor(d.valor, 'o valor de hoje'), divida: valorOpcional(d.divida, 'quanto falta pagar') ?? 0 }, 'Bem salvo'), { excluir: x && ['Excluir', () => enviar('DELETE', `bens/${x.id}`, {}, 'Bem excluído')] });
+}
 
 /* ---------- ações ---------- */
 const acoes = {
-  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(),
+  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(), 'novo-bem': () => editarBem(),
   'nova-regra': () => abrir('Nova regra', html`${campoTexto('texto', 'Quando a descrição contiver', '', 80)}<label>Usar a categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('')}</select></label>`, (d) => enviar('POST', 'regras', { texto: d.texto.trim(), categoriaId: d.categoriaId }, 'Regra salva')),
   'nova-categoria': () => abrir('Nova categoria', html`${campoTexto('nome', 'Nome', '', 40)}<div class="escolha" role="radiogroup" aria-label="Tipo"><label>Despesa<input type="radio" name="tipo" value="despesa" checked></label><label>Receita<input type="radio" name="tipo" value="receita"></label></div>`, (d) => enviar('POST', 'categorias', { nome: d.nome.trim(), tipo: d.tipo }, 'Categoria criada')),
   'mostrar-mais': () => { ui.limite += 150; desenharExtrato(); },
@@ -264,6 +274,7 @@ app.addEventListener('click', (ev) => {
   else if (d.orcamento) editarOrcamento(d.orcamento);
   else if (d.meta) editarMeta(e.metas.find((m) => m.id === d.meta));
   else if (d.posicao) editarPosicao(e.investimentos.find((i) => i.id === d.posicao));
+  else if (d.bem) editarBem(e.bens.find((x) => x.id === d.bem));
   else if (d.tirar) confirmar('Remover?', d.tirar.startsWith('categorias') ? 'Os lançamentos voltam para a categoria automática. Regras e limites desta categoria também saem.' : 'Os lançamentos voltam para a categoria automática.', 'Remover', () => enviar('DELETE', d.tirar, {}, 'Removido'));
   else if (d.desconectar) confirmar('Remover esta instituição?', 'Contas, extrato, cartões e investimentos dela saem do app, com as suas edições. A autorização no Passport continua até você revogar por lá.', 'Remover', () => enviar('DELETE', `conexoes/${d.desconectar}`, {}, 'Instituição removida'));
 });

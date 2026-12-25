@@ -25,6 +25,7 @@ const e = {
     ['Fundos imobiliários', 'EQUITY', 'REAL_ESTATE_FUND', 'Corretora Norte', 1312070, 1340000, {}],
     ['Bitcoin', null, 'CRIPTO', 'Carteira própria', 612000, 450000, { origem: 'manual' }],
   ].map(([nome, tipo, subtipo, instituicao, saldo, aplicado, x]) => ({ id: novoId(), origem: 'pluggy', nome, tipo, subtipo, instituicao, saldo, aplicado, resultado: saldo - aplicado, moeda: 'BRL', ...x })),
+  bens: [['IMOVEL', 'Apartamento na praia', 38000000, 14250000], ['VEICULO', 'Carro', 7180000, 0]].map(([tipo, nome, valor, divida]) => ({ id: novoId(), tipo, nome, valor, divida, avaliadoEm: somarDias(hoje, -40) })),
   orcamentos: [['alimentacao', 110000], ['mercado', 220000], ['transporte', 90000], ['lazer', 60000], ['compras', 120000]].map(([categoriaId, limite]) => ({ categoriaId, limite })),
   metas: [{ id: 'm1', nome: 'Reserva de emergência', alvo: 6000000, guardado: 4150000, prazo: `${somarMeses(mesAtual, 10)}-01` }, { id: 'm2', nome: 'Viagem a Portugal', alvo: 1800000, guardado: 520000, prazo: `${somarMeses(mesAtual, 7)}-01` }],
   conexoes: [{ id: 'x1', instituicao: 'Banco Aurora', consentimentoAte: somarDias(hoje, 290) }, { id: 'x2', instituicao: 'Banco Vértice', consentimentoAte: somarDias(hoje, 290) }, { id: 'x3', instituicao: 'Corretora Norte', consentimentoAte: somarDias(hoje, 11) }]
@@ -64,8 +65,8 @@ Object.assign(e.contas.find((c) => c.id === 'cartao'), { limiteDisponivel: 18000
 
 const manuais = () => e.contas.filter((c) => c.origem === 'manual').forEach((c) => { c.saldo = c.saldoInicial + e.transacoes.filter((t) => t.contaId === c.id && t.data <= hoje).reduce((s, t) => s + t.valor, 0); });
 manuais();
-{ const p = patrimonio(e.contas, e.investimentos);
-  for (let s = 52; s >= 0; s--) { const f = 1 - s * 0.0046 - (s ? (sorte() - 0.5) * 0.012 : 0); e.historico.push({ data: somarDias(hoje, -7 * s), contas: Math.round(p.contas * f), cartoes: s ? Math.round(p.cartoes * (0.8 + sorte() * 0.3)) : p.cartoes, investimentos: Math.round(p.investimentos * f) }); } }
+{ const p = patrimonio(e.contas, e.investimentos, e.bens);
+  for (let s = 52; s >= 0; s--) { const f = 1 - s * 0.0046 - (s ? (sorte() - 0.5) * 0.012 : 0); e.historico.push({ data: somarDias(hoje, -7 * s), contas: Math.round(p.contas * f), cartoes: s ? Math.round(p.cartoes * (0.8 + sorte() * 0.3)) : p.cartoes, investimentos: Math.round(p.investimentos * f), bens: p.bens }); } }
 
 const tirar = (lista, id) => { e[lista] = e[lista].filter((x) => x.id !== id); };
 const mudar = (lista, id, d) => Object.assign(e[lista].find((x) => x.id === id), d);
@@ -79,6 +80,7 @@ const rotas = {
   'PUT orcamentos': (id, { limite }) => { e.orcamentos = e.orcamentos.filter((o) => o.categoriaId !== id); if (limite) e.orcamentos.push({ categoriaId: id, limite }); },
   'POST metas': (_, d) => e.metas.push({ id: novoId(), ...d }), 'PATCH metas': (id, d) => mudar('metas', id, d), 'DELETE metas': (id) => tirar('metas', id),
   'POST investimentos': (_, d) => e.investimentos.push({ id: novoId(), origem: 'manual', moeda: 'BRL', ...posicao(d) }), 'PATCH investimentos': (id, d) => mudar('investimentos', id, posicao(d)), 'DELETE investimentos': (id) => tirar('investimentos', id),
+  'POST bens': (_, d) => e.bens.push({ id: novoId(), ...d, avaliadoEm: hoje }), 'PATCH bens': (id, d) => mudar('bens', id, { ...d, avaliadoEm: hoje }), 'DELETE bens': (id) => tirar('bens', id),
   'POST regras': (_, d) => { e.regras = e.regras.filter((r) => r.texto.toLowerCase() !== d.texto.toLowerCase()); e.regras.push({ id: novoId(), ...d }); }, 'DELETE regras': (id) => tirar('regras', id),
   'POST categorias': (_, d) => e.categorias.push({ id: novoId(), ...d }),
   'DELETE categorias': (id) => { tirar('categorias', id); e.transacoes.forEach((t) => { if (t.categoriaUsuario === id) t.categoriaUsuario = null; }); e.regras = e.regras.filter((r) => r.categoriaId !== id); e.orcamentos = e.orcamentos.filter((o) => o.categoriaId !== id); },
@@ -91,7 +93,7 @@ export async function chamar(metodo, caminho, corpo) {
     const f = rotas[`${metodo} ${recurso}`];
     if (!f) throw new Error('Isto só funciona no app instalado, não na demonstração.');
     f(id && decodeURIComponent(id), corpo); manuais();
-    const p = patrimonio(e.contas, e.investimentos); Object.assign(e.historico.at(-1), { contas: p.contas, cartoes: p.cartoes, investimentos: p.investimentos });
+    const p = patrimonio(e.contas, e.investimentos, e.bens); Object.assign(e.historico.at(-1), { contas: p.contas, cartoes: p.cartoes, investimentos: p.investimentos, bens: p.bens });
   }
   return structuredClone(e);
 }
