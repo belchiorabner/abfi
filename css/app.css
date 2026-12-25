@@ -39,7 +39,7 @@ header h1 { margin-right: auto; }
 .faixa + .faixa { border-top: 1px solid var(--linha); }
 .duas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px clamp(28px, 4vw, 64px); align-items: start; }
 .topo { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 16px; }
-.duas > div > .topo { min-height: 44px; align-items: center; }
+.duas > div > .topo { min-height: 44px; align-items: center; } .bens { margin-top: 32px; }
 .demo { background: var(--chapa); padding: 9px clamp(16px, 3vw, 40px); font-size: 14px; }
 
 /* controles */
@@ -60,7 +60,7 @@ select { appearance: none; padding-right: 34px; background-image: linear-gradien
 
 /* números */
 .maior { font-size: clamp(38px, 6.2vw, 76px); font-weight: 600; font-stretch: 112%; letter-spacing: -.035em; line-height: 1; margin: 8px 0 24px; white-space: nowrap; }
-.maior small { font-size: .42em; font-weight: 500; letter-spacing: 0; vertical-align: .72em; margin-right: .18em; }
+.maior.longo { font-size: clamp(32px, 5.2vw, 62px); } .maior small { font-size: .42em; font-weight: 500; letter-spacing: 0; vertical-align: .72em; margin-right: .18em; }
 .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; } .trio dt, .pilha dt { color: var(--suave); font-size: 14px; } .trio dd { font-size: clamp(17px, 2vw, 24px); font-weight: 600; letter-spacing: -.015em; white-space: nowrap; }
 .pilha > div { padding: 15px 0; border-top: 1px solid var(--linha); } .pilha > div:last-child { border-bottom: 1px solid var(--linha); } .pilha dd { font-size: 25px; font-weight: 600; letter-spacing: -.02em; }
 .heroi { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(220px, 1fr); gap: 28px clamp(28px, 5vw, 72px); align-items: end; }
@@ -96,7 +96,7 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 #recado { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); translate: -50% 0; background: var(--tinta); color: var(--fundo); padding: 12px 18px; font-weight: 550; max-width: calc(100vw - 32px); z-index: 20; } #recado:empty { display: none; }
 #acesso { min-height: 100vh; min-height: 100dvh; display: grid; align-content: center; justify-items: center; padding: 32px 20px; } #acesso > div { width: min(400px, 100%); } #acesso .marca { font-size: clamp(56px, 15vw, 84px); padding: 0 0 12px; line-height: 1; letter-spacing: -.025em; } #acesso form { display: grid; gap: 14px; margin-top: 30px; }
 
-@media (max-width: 1020px) { .duas, .heroi { grid-template-columns: minmax(0, 1fr); } .heroi .pilha { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; border-top: 1px solid var(--linha); } .heroi .pilha > div, .heroi .pilha > div:last-child { border: 0; padding: 14px 0 0; } .heroi .pilha dd { font-size: clamp(16px, 3.6vw, 22px); white-space: nowrap; } .filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filtros label:first-child { grid-column: 1 / -1; } }
+@media (max-width: 1020px) { .duas, .heroi { grid-template-columns: minmax(0, 1fr); } .heroi .pilha { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; border-top: 1px solid var(--linha); } .heroi .pilha > div, .heroi .pilha > div:last-child { border: 0; padding: 14px 0 0; } .heroi .pilha dd { font-size: clamp(16px, 3.6vw, 22px); white-space: nowrap; } .heroi .pilha p { grid-column: 1 / -1; } .filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filtros label:first-child { grid-column: 1 / -1; } }
 @media (max-width: 760px) {
   #casca { display: block; } header { padding-block: max(18px, env(safe-area-inset-top)) 14px; min-height: 0; } main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   #menu { position: fixed; inset: auto 0 0; z-index: 10; height: auto; flex-direction: row; padding: 0 0 env(safe-area-inset-bottom); background: var(--fundo); border: 0; border-top: 1px solid var(--linha); } #menu .marca { display: none; } #menu .rodape { margin: 0; }
@@ -106,5 +106,5 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 }
 .saidas { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 26px; } .saidas .elo { margin: 0; } .texto { max-width: 72ch; }
 #acesso .passos { margin-top: 26px; } #acesso .passos p { color: var(--suave); }
-@media (max-width: 400px) { .trio, .heroi .pilha { gap: 10px; } .trio dd, .heroi .pilha dd { font-size: 15px; font-stretch: 88%; } }
+@media (max-width: 400px) { .trio { gap: 10px; } .trio dd, .heroi .pilha dd { font-size: 15px; font-stretch: 88%; } }
 @media (prefers-reduced-motion: no-preference) { .botao { transition: background .12s, opacity .12s; } }

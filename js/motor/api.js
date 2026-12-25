@@ -1,6 +1,6 @@
 // Rotas e validação. O servidor chega aqui por HTTP; no iPhone, a própria tela chama direto.
 import { CATEGORIAS } from '../categorias.js';
-import { dataValida } from '../nucleo.js';
+import { TIPOS_DE_BEM, dataValida } from '../nucleo.js';
 import { explicarErro } from './conversao.js';
 import { contasComSaldo, registrarDia, sincronizar } from './sincronia.js';
 
@@ -41,6 +41,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       transacoes: b.todos('SELECT id, contaId, origem, data, descricao, valor, moeda, status, categoriaAuto, pareada, parcela, parcelas, dataCompra, serie, categoriaUsuario, descricaoUsuario, nota, ignorada FROM transacoes'),
       faturas: b.todos('SELECT id, contaId, vencimento, fechamento, total, minimo, pago FROM faturas'),
       investimentos: b.todos('SELECT * FROM investimentos ORDER BY saldo DESC'),
+      bens: b.todos('SELECT * FROM bens ORDER BY valor - divida DESC, nome'),
       orcamentos: b.todos('SELECT * FROM orcamentos'), metas: b.todos('SELECT * FROM metas ORDER BY prazo IS NULL, prazo, nome'),
       regras: b.todos('SELECT * FROM regras ORDER BY texto'), categorias: b.todos('SELECT * FROM categorias ORDER BY nome'),
       historico: b.todos('SELECT * FROM historico ORDER BY data'), conexoes: b.todos('SELECT * FROM conexoes ORDER BY instituicao'),
@@ -58,6 +59,10 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     const saldo = inteiro(d.saldo, 'o valor atual', 0), aplicado = d.aplicado == null ? null : inteiro(d.aplicado, 'o valor aplicado', 0);
     return { nome: texto(d.nome, 'o nome'), subtipo: texto(d.subtipo, 'a classe', 30), instituicao: opcional(d.instituicao, 'a instituição', 60), saldo, aplicado, resultado: aplicado == null ? null : saldo - aplicado, vencimento: diaOpcional(d.vencimento, 'o vencimento') };
   };
+  const bem = (d) => ({
+    tipo: Object.hasOwn(TIPOS_DE_BEM, d.tipo ?? '') ? d.tipo : recusar('Escolha imóvel, veículo ou outro.'), nome: texto(d.nome, 'o nome'),
+    valor: inteiro(d.valor, 'o valor de hoje', 1), divida: inteiro(d.divida ?? 0, 'quanto falta pagar', 0),
+  });
   const meta = (d) => ({ nome: texto(d.nome, 'o nome', 60), alvo: inteiro(d.alvo, 'o valor da meta', 1), guardado: inteiro(d.guardado ?? 0, 'o valor guardado', 0), prazo: diaOpcional(d.prazo, 'o prazo') });
 
   const rotas = {
@@ -101,6 +106,13 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     'POST /api/investimentos': (d) => b.gravar('investimentos', { id: `i-${randomUUID()}`, origem: 'manual', ...posicao(d) }),
     'PATCH /api/investimentos/:id': (d, id) => { existe('investimentos', id, "AND origem = 'manual'"); b.gravar('investimentos', { id, origem: 'manual', ...posicao(d) }); },
     'DELETE /api/investimentos/:id': (_, id) => { existe('investimentos', id, "AND origem = 'manual'"); b.executar('DELETE FROM investimentos WHERE id = ?', id); },
+
+    'POST /api/bens': (d) => b.gravar('bens', { id: `b-${randomUUID()}`, ...bem(d), avaliadoEm: hoje() }),
+    'PATCH /api/bens/:id': (d, id) => {
+      const antes = existe('bens', id), novo = bem(d);
+      b.gravar('bens', { id, ...novo, avaliadoEm: novo.valor === antes.valor && novo.divida === antes.divida ? antes.avaliadoEm : hoje() });
+    },
+    'DELETE /api/bens/:id': (_, id) => { existe('bens', id); b.executar('DELETE FROM bens WHERE id = ?', id); },
 
     'POST /api/regras': (d) => {
       const t = texto(d.texto, 'o texto da regra', 80);

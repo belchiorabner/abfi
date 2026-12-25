@@ -25,17 +25,21 @@ CREATE TABLE IF NOT EXISTS investimentos (
   nome TEXT NOT NULL, tipo TEXT, subtipo TEXT, instituicao TEXT, moeda TEXT NOT NULL DEFAULT 'BRL',
   saldo INTEGER NOT NULL, bruto INTEGER, aplicado INTEGER, resultado INTEGER, quantidade REAL,
   taxa REAL, indexador TEXT, taxaFixa REAL, vencimento TEXT, referencia TEXT);
+CREATE TABLE IF NOT EXISTS bens (
+  id TEXT PRIMARY KEY, tipo TEXT NOT NULL, nome TEXT NOT NULL, valor INTEGER NOT NULL, divida INTEGER NOT NULL DEFAULT 0, avaliadoEm TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orcamentos (categoriaId TEXT PRIMARY KEY, limite INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS metas (id TEXT PRIMARY KEY, nome TEXT NOT NULL, alvo INTEGER NOT NULL, guardado INTEGER NOT NULL DEFAULT 0, prazo TEXT);
 CREATE TABLE IF NOT EXISTS regras (id TEXT PRIMARY KEY, texto TEXT NOT NULL, categoriaId TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS categorias (id TEXT PRIMARY KEY, nome TEXT NOT NULL, tipo TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS historico (data TEXT PRIMARY KEY, contas INTEGER NOT NULL, cartoes INTEGER NOT NULL, investimentos INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS historico (data TEXT PRIMARY KEY, contas INTEGER NOT NULL, cartoes INTEGER NOT NULL, investimentos INTEGER NOT NULL, bens INTEGER NOT NULL DEFAULT 0);
 `;
 
 /** `motor`: { exec(sql), todos(sql, p), um(sql, p), executar(sql, p) }. */
 export function criarBanco(motor) {
   motor.exec('PRAGMA foreign_keys = ON;');
   motor.exec(ESQUEMA);
+  // Bancos e backups criados antes da versão 1.3 não têm a coluna dos bens.
+  if (!motor.um("SELECT 1 AS sim FROM pragma_table_info('historico') WHERE name = 'bens'", [])) motor.exec('ALTER TABLE historico ADD COLUMN bens INTEGER NOT NULL DEFAULT 0');
   const b = {
     todos: (sql, ...p) => motor.todos(sql, p),
     um: (sql, ...p) => motor.um(sql, p),
