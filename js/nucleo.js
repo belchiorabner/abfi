@@ -49,19 +49,66 @@ export function gerarSerie({ data, valor, descricao, ...resto }, modo, n) {
   }));
 }
 
+/* ---------- parcelas da mesma compra ---------- */
+// O banco manda cada parcela como um lançamento solto. Para o nome valer na compra inteira, é preciso reconhecer as irmãs.
+const NO_FIM = /(\d{1,2})(\s*(?:\/|de)\s*)(\d{1,2})\s*$/i;
+function parcelaDe(t) {
+  if (t.origem === 'manual') return t.serie && t.parcelas > 1 ? { n: t.parcela, de: t.parcelas } : null;
+  if (t.parcelas > 1) return t.parcela ? { n: t.parcela, de: t.parcelas } : null;
+  const m = t.descricao.match(NO_FIM); // alguns bancos só escrevem "2/10" na descrição
+  return m && +m[1] >= 1 && +m[3] > 1 && +m[1] <= +m[3] ? { n: +m[1], de: +m[3] } : null;
+}
+const loja = (t, p) => normalizar(t.descricao).replace(new RegExp(`(?<!\\d)0?${p.n}\\s*(/|de)\\s*0?${p.de}(?!\\d)`, 'g'), ' ').replace(/\bparc(ela)?\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+/** `a` vem antes de `b`. Loja e número de parcelas já são iguais; faltam o valor (a diferença é só de centavos) e a data. */
+function mesmaCompra(a, b) {
+  const passo = b.p.n - a.p.n, x = a.t.dataCompra, y = b.t.dataCompra;
+  if (!passo || Math.abs(a.t.valor - b.t.valor) >= a.p.de) return false;
+  if (x && y) return Math.abs(diasEntre(x, y)) <= 1 || Math.abs(diasEntre(somarMesesData(x, passo), y)) <= 3; // 31 de um mês pode ser 28 do outro
+  return a.t.data === b.t.data || somarMeses(mesDe(a.t.data), passo) === mesDe(b.t.data) || Math.abs(diasEntre(somarMesesData(a.t.data, passo), b.t.data)) <= 5;
+}
+/** Mapa de cada parcela para todas as da mesma compra, em ordem. */
+function agruparCompras(transacoes) {
+  const grupos = new Map(), compras = new Map();
+  for (const t of transacoes) {
+    const p = parcelaDe(t); if (!p) continue;
+    const chave = t.origem === 'manual' ? `serie|${t.serie}` : `${t.contaId}|${p.de}|${loja(t, p)}`;
+    grupos.set(chave, [...(grupos.get(chave) ?? []), { t, p }]);
+  }
+  for (const [chave, itens] of grupos) {
+    const separadas = [];
+    for (const x of itens.sort((a, b) => a.p.n - b.p.n || (a.t.data < b.t.data ? -1 : 1))) {
+      const compra = separadas.find((c) => chave.startsWith('serie|') || c.every((y) => mesmaCompra(y, x)));
+      if (compra) compra.push(x); else separadas.push([x]);
+    }
+    for (const c of separadas) for (const x of c) compras.set(x.t.id, c);
+  }
+  return compras;
+}
+/** "Sofá 2/10" dado à parcela 2 vira "Sofá 3/10" na parcela 3. */
+const nomeNaParcela = (nome, de, para) => nome.replace(NO_FIM, (tudo, n, meio, total) => (+n === de.n && +total === de.de ? `${n[0] === '0' ? String(para.n).padStart(2, '0') : para.n}${meio}${total}` : tudo));
+/** O nome que cada parcela irmã deve ter quando `id` passa a se chamar `nome` (null volta ao nome do banco). */
+export function nomesDaCompra(transacoes, id, nome) {
+  const compra = agruparCompras(transacoes).get(id) ?? [], esta = compra.find((x) => x.t.id === id);
+  return compra.filter((x) => x !== esta).map((x) => ({ id: x.t.id, nome: nome && nomeNaParcela(nome, esta.p, x.p), descricao: x.t.descricao }));
+}
+
 /** Junta categoria efetiva e conta em cada lançamento. Ordem: escolha sua > regra > automática. */
 export function preparar(estado) {
   const categorias = new Map([...CATEGORIAS, ...estado.categorias].map((c) => [c.id, c]));
   const contas = new Map(estado.contas.map((c) => [c.id, c]));
   const regras = estado.regras.map((r) => ({ ...r, alvo: normalizar(r.texto) }));
+  const compras = agruparCompras(estado.transacoes);
   const lancamentos = estado.transacoes.map((t) => {
+    // Parcela que chegou do banco depois de você renomear a compra: herda o nome.
+    const compra = compras.get(t.id), renomeada = !t.descricaoUsuario && t.origem === 'pluggy' && compra?.findLast((x) => x.t.descricaoUsuario);
+    const descricaoUsuario = renomeada ? nomeNaParcela(renomeada.t.descricaoUsuario, renomeada.p, compra.find((x) => x.t === t).p) : t.descricaoUsuario;
     const texto = normalizar(t.descricao);
     const id = t.categoriaUsuario ?? regras.find((r) => texto.includes(r.alvo))?.categoriaId
       ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
     const categoria = categorias.get(id) ?? categorias.get('outros');
     const natureza = categoria.tipo === 'misto' ? (t.valor < 0 ? 'despesa' : 'receita') : categoria.tipo;
     return {
-      ...t, categoria, natureza, conta: contas.get(t.contaId), titulo: t.descricaoUsuario || t.descricao,
+      ...t, descricaoUsuario, categoria, natureza, conta: contas.get(t.contaId), titulo: descricaoUsuario || t.descricao, emParcelas: Boolean(compra),
       contabiliza: !t.ignorada && natureza !== 'neutro' && t.moeda === 'BRL',
     };
   });

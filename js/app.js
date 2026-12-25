@@ -194,7 +194,7 @@ function novoLancamento() {
 function editarLancamento(id) {
   const l = e.lancamentos.find((x) => x.id === id), manual = l.origem === 'manual', serie = manual && l.serie && e.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
   abrir(manual ? 'Editar lançamento' : comSinal(l.valor, l.moeda), html`${manual ? html`${direcao(l.valor < 0 ? -1 : 1)}${campoValor('valor', 'Valor', paraCampo(Math.abs(l.valor)))}<label>Data<input id="d-data" type="date" name="data" value="${l.data}"></label>` : html`<p class="suave">${juntar(dataCurta(l.data), l.conta?.nome, l.descricaoUsuario && `no banco: ${l.descricao}`)}</p>`}
-    ${campoTexto('descricao', 'Descrição', l.titulo)}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
+    ${campoTexto('descricao', 'Descrição', l.titulo)}${l.emParcelas && html`<p class="suave pequeno">O nome vale para todas as parcelas desta compra.</p>`}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
     ${!manual && html`<label class="marcar"><input type="checkbox" id="d-sempre" name="sempre"> Usar sempre esta categoria para "${n.semParcela(l.descricao)}"</label>`}
     ${campoTexto('nota', 'Nota', l.nota ?? '', 500)}<label class="marcar"><input type="checkbox" id="d-ignorada" name="ignorada" ${l.ignorada ? html`checked` : ''}> Ignorar nas somas do mês</label>`, async (d) => {
     const corpo = { categoriaId: d.categoriaId, descricao: d.descricao.trim(), nota: d.nota.trim(), ignorada: Boolean(d.ignorada) };

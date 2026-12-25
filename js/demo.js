@@ -1,5 +1,5 @@
 // Demonstração: dados fictícios gerados a partir de hoje. Nada aqui é real e nada é gravado.
-import { dataLocal, mesDe, patrimonio, somarDias, somarMeses } from './nucleo.js';
+import { dataLocal, mesDe, nomesDaCompra, patrimonio, somarDias, somarMeses } from './nucleo.js';
 
 const hoje = dataLocal(), mesAtual = mesDe(hoje);
 let semente = 7;
@@ -73,7 +73,7 @@ const mudar = (lista, id, d) => Object.assign(e[lista].find((x) => x.id === id),
 const posicao = (d) => ({ ...d, resultado: d.aplicado == null ? null : d.saldo - d.aplicado });
 const rotas = {
   'POST lancamentos': (_, d) => { const serie = d.itens.length > 1 ? novoId() : null; for (const { categoriaId, ...i } of d.itens) lancar(i.data, i.contaId, i.descricao, i.valor, 'outros', { ...i, origem: 'manual', categoriaUsuario: categoriaId, serie }); },
-  'PATCH lancamentos': (id, { categoriaId, ...d }) => { const t = e.transacoes.find((x) => x.id === id); Object.assign(t, { categoriaUsuario: categoriaId, nota: d.nota, ignorada: d.ignorada ? 1 : 0 }, t.origem === 'manual' ? { data: d.data, valor: d.valor, descricao: d.descricao } : { descricaoUsuario: d.descricao === t.descricao ? null : d.descricao }); },
+  'PATCH lancamentos': (id, { categoriaId, ...d }) => { const t = e.transacoes.find((x) => x.id === id), manual = t.origem === 'manual'; for (const x of nomesDaCompra(e.transacoes, id, !manual && d.descricao === t.descricao ? null : d.descricao)) e.transacoes.find((y) => y.id === x.id)[manual ? 'descricao' : 'descricaoUsuario'] = !manual && x.nome === x.descricao ? null : x.nome; Object.assign(t, { categoriaUsuario: categoriaId, nota: d.nota, ignorada: d.ignorada ? 1 : 0 }, t.origem === 'manual' ? { data: d.data, valor: d.valor, descricao: d.descricao } : { descricaoUsuario: d.descricao === t.descricao ? null : d.descricao }); },
   'DELETE lancamentos': (id, d) => { const t = e.transacoes.find((x) => x.id === id); e.transacoes = e.transacoes.filter((x) => (d?.proximas && t.serie ? !(x.serie === t.serie && x.data >= t.data) : x !== t)); },
   'POST contas': (_, d) => e.contas.push({ id: novoId(), origem: 'manual', tipo: 'BANK', moeda: 'BRL', ativa: 1, ...d }), 'PATCH contas': (id, d) => mudar('contas', id, d),
   'DELETE contas': (id) => { tirar('contas', id); e.transacoes = e.transacoes.filter((t) => t.contaId !== id); },
