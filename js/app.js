@@ -1,0 +1,328 @@
+import { aparelho, atualizarSePreciso, chamar, demo, entregar } from './armazem.js';
+import { barras, linha } from './graficos.js';
+import * as n from './nucleo.js';
+import { comSinal, dataCurta, diaMes, diaSemana, dinheiro, html, inicial, mesLongo, nomeDoMes, paraCampo, por, porcento } from './tela.js';
+
+const $ = (s, em = document) => em.querySelector(s);
+const app = $('#app'), dialogo = $('#dialogo');
+const MENU = [
+  ['resumo', 'Resumo', 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'], ['extrato', 'Extrato', 'M4 6h16M4 12h16M4 18h10'],
+  ['cartoes', 'Cartões', 'M3 5h18v14H3zM3 10h18'], ['planejamento', 'Planejar', 'M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8'],
+  ['investimentos', 'Investir', 'M3 18l6-7 4 4 8-10M15 5h6v6'], ['conexoes', 'Conexões', 'M9 7V3M15 7V3M6 7h12v5a6 6 0 0 1-12 0zM12 18v3'],
+];
+let e = null, hoje = n.dataLocal(), rota = 'resumo';
+const ui = { mes: n.mesDe(hoje), limite: 150, filtro: { busca: '', conta: '', categoria: '', natureza: '', periodo: 'mes' } };
+
+/* ---------- peças ---------- */
+// O ábaco da marca. Aqui ele é de uma cor só: dentro do app, vermelho quer dizer que algo pede atenção.
+const MARCA = html`<svg class="simbolo" viewBox="92 98 328 308" aria-hidden="true"><path d="M138 98h16v282h-16zM248 98h16v282h-16zM358 98h16v282h-16z"/><rect x="92" y="380" width="328" height="26" rx="13"/><rect x="98" y="304" width="96" height="64" rx="32"/><rect x="208" y="304" width="96" height="64" rx="32"/><rect x="208" y="228" width="96" height="64" rx="32"/><rect x="318" y="304" width="96" height="64" rx="32"/><rect x="318" y="228" width="96" height="64" rx="32"/><rect x="318" y="152" width="96" height="64" rx="32"/></svg>AbFi`;
+const grande = (c) => html`<p class="maior">${c < 0 ? '−' : ''}<small>R$</small>${dinheiro(Math.abs(c)).replace(/^R\$\s/, '')}</p>`;
+const trio = (r, terceiro = 'Resultado') => html`<dl class="trio"><div><dt>Entrou</dt><dd>${dinheiro(r.entrou)}</dd></div><div><dt>Saiu</dt><dd>${dinheiro(r.saiu)}</dd></div><div><dt>${terceiro}</dt><dd class="${r.resultado < 0 ? 'alerta' : ''}">${dinheiro(r.resultado)}</dd></div></dl>`;
+const barra = (f) => html`<div class="medidor"><i style="width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%"></i></div>`;
+const navMes = () => html`<div class="mes-nav"><button data-mes="-1" aria-label="Mês anterior">‹</button><b>${inicial(mesLongo(ui.mes))}</b><button data-mes="1" aria-label="Próximo mês">›</button></div>`;
+const cabecalho = (titulo, ...lado) => html`<header><h1>${titulo}</h1>${lado}</header>`;
+const juntar = (...p) => p.filter(Boolean).join(' · ');
+function linhaLancamento(l, comData = false) {
+  return html`<li><button class="item ${l.contabiliza ? '' : 'fora'}" data-lancamento="${l.id}"><span class="nome">${l.titulo}</span><span class="valor">${comSinal(l.valor, l.moeda)}</span>
+    <span class="sub">${juntar(comData && diaMes(l.data), l.categoria.nome, l.conta?.nome, l.parcelas > 1 && `parcela ${l.parcela} de ${l.parcelas}`)}</span><span class="sub">${l.ignorada ? 'ignorado' : l.data > hoje ? 'previsto' : l.status === 'PENDING' ? 'pendente' : ''}</span></button></li>`;
+}
+function linhaConta(c) {
+  const conteudo = html`<span class="nome">${c.nome}</span><span class="valor ${c.saldo < 0 ? 'alerta' : ''}">${dinheiro(c.saldo, c.moeda)}</span><span class="sub">${juntar(c.instituicao ?? 'Manual', c.final && `final ${c.final}`, c.aplicacaoAutomatica > 0 && `mais ${dinheiro(c.aplicacaoAutomatica)} em aplicação automática, fora da soma`)}</span>`;
+  return html`<li>${c.origem === 'manual' ? html`<button class="item" data-conta="${c.id}">${conteudo}</button>` : html`<div class="item">${conteudo}</div>`}</li>`;
+}
+const opcoes = (lista, atual) => lista.map(([v, nome]) => html`<option value="${v}" ${v === atual ? html`selected` : ''}>${nome}</option>`);
+function opcoesCategoria(atual, filtro = () => true) {
+  const grupos = { despesa: 'Despesas', receita: 'Receitas', misto: 'Entrada ou saída', neutro: 'Fora das somas' };
+  return Object.entries(grupos).map(([tipo, nome]) => { const l = e.categoriasTodas.filter((c) => c.tipo === tipo && filtro(c)); return l.length > 0 && html`<optgroup label="${nome}">${opcoes(l.map((c) => [c.id, c.nome]), atual)}</optgroup>`; });
+}
+
+/* ---------- telas ---------- */
+const telas = {
+  resumo() {
+    const p = n.patrimonio(e.contas, e.investimentos), mes = n.resumoDoMes(e.lancamentos, ui.mes, hoje), serie = n.serieMensal(e.lancamentos, ui.mes, 6, hoje);
+    const categorias = n.despesasPorCategoria(e.lancamentos, ui.mes, hoje), maior = Math.max(1, ...categorias.map((c) => c.total)), avisos = n.avisos(e, hoje, dinheiro, dataCurta);
+    const historico = e.historico.map((h) => ({ data: h.data, valor: h.contas + h.investimentos - h.cartoes })), contas = e.contas.filter((c) => c.ativa && c.tipo === 'BANK');
+    const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`].filter(Boolean).join(' e ');
+    return {
+      corpo: html`${cabecalho('Resumo', html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
+      <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
+        <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
+      ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Pede atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
+      <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${futuro && html`<p class="suave pequeno" style="margin:-10px 0 18px">Ainda previsto: ${futuro}.</p>`}
+          <div class="grafico" id="g-meses"></div><p class="legenda"><span class="l-entrou">Entrou</span><span>Saiu</span></p>
+          <details><summary>Ver em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th></tr></thead><tbody>${serie.map((s) => html`<tr><td>${mesLongo(s.mes)}</td><td>${dinheiro(s.entrou)}</td><td>${dinheiro(s.saiu)}</td><td>${dinheiro(s.resultado)}</td></tr>`)}</tbody></table></div></details></div>
+        <div><div class="topo"><h2>Para onde foi em ${nomeDoMes(ui.mes)}</h2></div>${categorias.length ? html`<ul class="rank">${categorias.slice(0, 9).map((c) => html`<li><div class="rotulo"><span>${c.categoria.nome}</span><span>${dinheiro(c.total)}<em>${mes.saiu > 0 && c.total > 0 ? porcento(c.total / mes.saiu) : ''}</em></span></div>${barra(c.total / maior)}</li>`)}</ul>` : html`<p class="vazio">Nenhuma despesa em ${mesLongo(ui.mes)}.</p>`}</div></section>
+      <section class="faixa duas"><div><div class="topo"><h2>Contas</h2><button class="elo" data-acao="nova-conta">Adicionar conta manual</button></div>${contas.length ? html`<ul class="lista">${contas.map(linhaConta)}</ul>` : html`<p class="vazio">Nenhuma conta ainda.</p>`}</div>
+        <div><div class="topo"><h2>Últimos lançamentos</h2><a class="elo" href="#extrato">Ver extrato</a></div>${e.lancamentos.length ? html`<ul class="lista">${e.lancamentos.filter((l) => l.data <= hoje).slice(0, 7).map((l) => linhaLancamento(l, true))}</ul>` : html`<div class="vazio">Conecte um banco para trazer o extrato, ou registre o primeiro lançamento à mão.<br><a class="botao" href="#conexoes">Conectar banco</a></div>`}</div></section>`,
+      depois() { if (historico.length > 1) linha($('#g-patrimonio'), historico, 'Patrimônio'); barras($('#g-meses'), serie); },
+    };
+  },
+
+  extrato() {
+    const f = ui.filtro;
+    return {
+      corpo: html`${cabecalho('Extrato', navMes(), html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
+      <section class="faixa"><div class="filtros"><label>Buscar<input id="f-busca" type="search" value="${f.busca}" placeholder="Descrição, nota ou valor"></label>
+        <label>Período<select id="f-periodo">${opcoes([['mes', 'Mês escolhido'], ['ano', 'Últimos 12 meses'], ['tudo', 'Tudo']], f.periodo)}</select></label>
+        <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
+        <label>Categoria<select id="f-categoria"><option value="">Todas</option>${opcoesCategoria(f.categoria)}</select></label>
+        <label>Tipo<select id="f-natureza">${opcoes([['', 'Todos'], ['despesa', 'Despesas'], ['receita', 'Receitas'], ['neutro', 'Fora das somas']], f.natureza)}</select></label></div></section>
+      <section class="faixa" id="extrato"></section>`,
+      depois: desenharExtrato,
+    };
+  },
+
+  cartoes() {
+    const cartoes = e.contas.filter((c) => c.ativa && c.tipo === 'CREDIT').map((c) => n.resumoDoCartao(c, e, hoje));
+    return { corpo: html`${cabecalho('Cartões')}${cartoes.length ? cartoes.map((r) => {
+      const c = r.conta, usado = c.limite && c.limiteDisponivel != null ? c.limite - c.limiteDisponivel : null, maior = Math.max(1, ...r.faturas.map((f) => f.total)), perto = r.vencimento && !r.paga && n.diasEntre(hoje, r.vencimento) <= 7;
+      return html`<section class="faixa"><div class="topo"><h2>${c.nome}</h2><span class="suave">${juntar(c.instituicao, c.final && `final ${c.final}`)}</span></div>
+        <dl class="trio"><div><dt>Fatura em aberto, estimada</dt><dd>${r.emAberto == null ? 'Sem data de fechamento' : dinheiro(r.emAberto)}</dd></div>
+          <div><dt>${r.proxima ? 'Fatura fechada' : 'Próximo vencimento'}</dt><dd class="${perto ? 'alerta' : ''}">${r.proxima ? dinheiro(r.proxima.total) : r.vencimento ? dataCurta(r.vencimento) : 'Não informado'}</dd>${r.proxima && html`<span class="pequeno suave">${r.paga ? 'paga' : `vence em ${dataCurta(r.proxima.vencimento)}`}</span>`}</div>
+          <div><dt>Limite disponível</dt><dd class="${c.limiteDisponivel < 0 ? 'alerta' : ''}">${c.limiteDisponivel == null ? 'Não informado' : dinheiro(c.limiteDisponivel)}</dd></div></dl>
+        ${usado != null && html`<div class="${usado > c.limite * 0.9 ? 'estourou' : ''}">${barra(usado / c.limite)}<p class="suave pequeno" style="margin:8px 0 30px">${dinheiro(usado)} usados de ${dinheiro(c.limite)}. Inclui parcelas que ainda não venceram.</p></div>`}
+        <div class="duas"><div><h3 class="topo">Faturas fechadas</h3>${r.faturas.length ? html`<ul class="rank">${r.faturas.slice(0, 8).map((f) => html`<li><div class="rotulo"><span>${inicial(mesLongo(f.vencimento))}</span><span>${dinheiro(f.total)}</span></div>${barra(f.total / maior)}</li>`)}</ul>` : html`<p class="vazio">O banco ainda não informou faturas fechadas.</p>`}</div>
+          <div><h3 class="topo">Parcelas em andamento</h3>${r.parcelamentos.length ? html`<ul class="lista">${r.parcelamentos.map((p) => html`<li><div class="item"><span class="nome">${p.nome}</span><span class="valor">${dinheiro(p.restante)}</span><span class="sub">parcela ${p.parcela} de ${p.parcelas}, ${dinheiro(p.valor)} por mês</span><span class="sub">até ${mesLongo(p.termina)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma compra parcelada em aberto.</p>`}</div></div></section>`;
+    }) : html`<section class="faixa"><div class="vazio">Nenhum cartão por aqui. Os cartões chegam junto com o banco conectado.<br><a class="botao" href="#conexoes">Conectar banco</a></div></section>`}` };
+  },
+
+  planejamento() {
+    const o = n.acompanharOrcamentos(e, ui.mes, hoje), total = o.reduce((s, x) => ({ limite: s.limite + x.limite, gasto: s.gasto + x.gasto }), { limite: 0, gasto: 0 }), metas = e.metas.map((m) => n.acompanharMeta(m, hoje));
+    return { corpo: html`${cabecalho('Planejamento', navMes())}
+      <section class="faixa"><div class="topo"><h2>Limites do mês</h2><button class="botao" data-acao="novo-orcamento">Definir limite</button></div>
+        ${o.length ? html`<p class="suave" style="margin-bottom:12px">${dinheiro(total.gasto)} de ${dinheiro(total.limite)} nas categorias com limite.</p><ul class="lista">${o.map((x) => html`<li class="${x.estourou ? 'estourou' : ''}"><button class="item" data-orcamento="${x.categoria.id}"><span class="nome">${x.categoria.nome}</span><span class="valor ${x.estourou ? 'alerta' : ''}">${x.estourou ? `${dinheiro(-x.restante)} acima` : `${dinheiro(x.restante)} livres`}</span><span class="sub">${dinheiro(x.gasto)} de ${dinheiro(x.limite)}</span><span class="sub">${porcento(x.fracao)}</span><span style="grid-column:1/-1;margin-top:7px">${barra(x.fracao)}</span></button></li>`)}</ul>` : html`<p class="vazio">Defina quanto quer gastar por mês em uma categoria. O app acompanha e avisa em vermelho se passar.</p>`}</section>
+      <section class="faixa"><div class="topo"><h2>Metas</h2><button class="botao" data-acao="nova-meta">Nova meta</button></div>
+        ${metas.length ? html`<ul class="metas">${metas.map((m) => html`<li class="${m.atrasada ? 'estourou' : ''}"><div class="topo" style="margin:0"><h3>${m.nome}</h3><button class="elo" data-meta="${m.id}">Editar</button></div><p class="valor">${dinheiro(m.guardado)}</p>${barra(m.fracao)}<p class="suave pequeno">${porcento(m.fracao)} de ${dinheiro(m.alvo)}</p>
+          <p class="pequeno ${m.atrasada ? 'alerta' : 'suave'}">${m.falta === 0 ? 'Meta alcançada.' : m.atrasada ? `O prazo passou em ${dataCurta(m.prazo)} e faltam ${dinheiro(m.falta)}.` : m.porMes ? `Guarde ${dinheiro(m.porMes)} por mês até ${mesLongo(m.prazo)}.` : `Faltam ${dinheiro(m.falta)}.`}</p></li>`)}</ul>` : html`<p class="vazio">Uma meta tem valor e prazo. O app calcula quanto guardar por mês.</p>`}</section>` };
+  },
+
+  investimentos() {
+    const p = n.patrimonio([], e.investimentos), classes = n.alocacao(e.investimentos), r = n.resultadoInvestimentos(e.investimentos), historico = e.historico.map((h) => ({ data: h.data, valor: h.investimentos })), temHistorico = historico.filter((h) => h.valor).length > 1;
+    const lista = [...e.investimentos].sort((a, b) => b.saldo - a.saldo), vencem = e.investimentos.filter((i) => i.vencimento >= hoje).sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1)).slice(0, 5);
+    return {
+      corpo: html`${cabecalho('Investimentos', html`<button class="botao cheio" data-acao="nova-posicao">Adicionar posição</button>`)}
+      ${lista.length ? html`<section class="faixa campo heroi"><div><h2>Total investido hoje</h2>${grande(p.total)}${temHistorico ? html`<div class="grafico" id="g-investimentos"></div><p class="suave pequeno">Saldo ao longo do tempo. Aportes e resgates também movem a linha.</p>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
+        <dl class="pilha"><div><dt>Resultado informado</dt><dd class="${r.valor < 0 ? 'alerta' : ''}">${r.posicoes ? comSinal(r.valor) : 'Não informado'}</dd>${r.posicoes > 0 && html`<span class="pequeno suave">em ${r.posicoes} de ${r.de} posições</span>`}</div><div><dt>Posições</dt><dd>${lista.length}</dd></div></dl></section>
+      <section class="faixa duas"><div><h2 class="topo">Por classe</h2><ul class="rank">${classes.map((c) => html`<li><div class="rotulo"><span>${c.classe}</span><span>${dinheiro(c.valor)}<em>${porcento(c.fracao)}</em></span></div>${barra(c.valor / classes[0].valor)}</li>`)}</ul></div>
+        <div><h2 class="topo">Próximos vencimentos</h2>${vencem.length ? html`<ul class="lista">${vencem.map((i) => html`<li><div class="item"><span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${n.descreverTaxa(i)}</span><span class="sub">${dataCurta(i.vencimento)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma posição com vencimento.</p>`}</div></section>
+      <section class="faixa"><h2 class="topo">Posições</h2><ul class="lista">${lista.map((i) => { const c = html`<span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${juntar(n.classeDe(i), i.instituicao, n.descreverTaxa(i), i.vencimento && `vence em ${dataCurta(i.vencimento)}`)}</span><span class="sub ${i.resultado < 0 ? 'alerta' : ''}">${i.resultado != null ? comSinal(i.resultado, i.moeda) : ''}</span>`; return html`<li>${i.origem === 'manual' ? html`<button class="item" data-posicao="${i.id}">${c}</button>` : html`<div class="item">${c}</div>`}</li>`; })}</ul>
+        <p class="suave pequeno" style="margin-top:14px;max-width:72ch">Nas posições conectadas, o saldo e o resultado são os que a instituição informa, e o cálculo do resultado varia entre elas. Confira o informe oficial antes de usar em imposto.</p></section>`
+      : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance, como cripto e imóveis, você adiciona à mão.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
+      depois() { if (temHistorico && lista.length) linha($('#g-investimentos'), historico, 'Investimentos'); },
+    };
+  },
+
+  conexoes() {
+    const px = 'https://passport.pluggy.ai', externo = (href, t) => html`<a class="botao" href="${href}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+    const formItem = html`<form data-envio="conectar"><label>itemId do banco<input id="itemId" name="itemId" required autocomplete="off" spellcheck="false" placeholder="8f3c1a2b-0000-4000-8000-000000000000"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Conectar</button></div></form>`;
+    return { corpo: html`${cabecalho('Conexões', e.pluggy.configurado && e.conexoes.length > 0 && html`<button class="botao cheio" data-acao="sincronizar">Buscar dados novos</button>`)}
+      ${e.conexoes.length > 0 && html`<section class="faixa"><h2 class="topo">Instituições</h2><ul class="lista">${e.conexoes.map((c) => { const ruim = c.erro || n.ESTADOS_COM_ERRO[c.status]; return html`<li><div class="item"><span class="nome">${c.instituicao ?? 'Instituição'}</span><button class="elo" data-desconectar="${c.id}">Remover</button>
+        <span class="sub ${ruim ? 'alerta' : ''}">${ruim || (c.atualizadoEm ? `Dados do banco de ${new Date(c.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'Primeira leitura em andamento')}${c.consentimentoAte && ` · autorização até ${dataCurta(c.consentimentoAte)}`}</span><span></span>${c.avisos && html`<span class="sub alerta" style="grid-column:1/-1">${c.avisos}</span>`}</div></li>`; })}</ul>
+        <p class="suave pequeno" style="margin-top:14px;max-width:72ch">A Pluggy busca os dados nos bancos cerca de uma vez por dia. "Buscar dados novos" traz o que ela já recebeu; não força o banco a atualizar.</p></section>`}
+      <section class="faixa"><h2 class="topo">${e.conexoes.length ? 'Conectar outra instituição' : 'Conectar pelo Open Finance'}</h2>
+        ${!e.pluggy.configurado ? html`<ol class="passos">
+          <li><div><h3>Conecte seus bancos no Pluggy Passport</h3><p>É gratuito para uso pessoal, com até 5 conexões suas. Você autoriza dentro do app do próprio banco, e o acesso é só de leitura.</p>${externo(`${px}/connections`, 'Abrir a Carteira')}</div></li>
+          <li><div><h3>Crie o acesso à API</h3><p>Confirme o CPF, escolha os bancos e toque em Criar acesso. O Client Secret aparece uma vez só.</p>${externo(`${px}/acesso-api`, 'Abrir Acesso via API')}</div></li>
+          <li><div><h3>Cole as credenciais aqui</h3><p>${aparelho ? 'Elas ficam só neste aparelho, criptografadas com a sua senha.' : 'Elas ficam guardadas só no computador onde este app roda.'}</p><form data-envio="credenciais"><label>Client ID<input id="clientId" name="clientId" required autocomplete="off" spellcheck="false"></label><label>Client Secret<input id="clientSecret" name="clientSecret" type="password" required autocomplete="off"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Verificar e guardar</button></div></form></div></li></ol>`
+        : html`<ol class="passos"><li><div><h3>Copie o itemId no Passport</h3><p>Em Conexões na API, espere o banco aparecer como "Disponível na API" e copie o itemId abaixo dele. Os IDs da Carteira e do MCP não funcionam aqui.</p>${externo(`${px}/acesso-api`, 'Abrir Acesso via API')}</div></li><li><div><h3>Cole aqui</h3><p>A primeira leitura traz até 12 meses e pode levar um minuto.</p>${formItem}</div></li></ol>
+          <p class="suave pequeno">Credencial com final ${e.pluggy.final}. ${e.pluggy.origem === 'app' ? html`<button class="elo" data-acao="trocar-credenciais">Remover credenciais</button>` : 'Definida no arquivo .env.'}</p>`}</section>
+      <section class="faixa duas"><div><div class="topo"><h2>Regras de categoria</h2><button class="elo" data-acao="nova-regra">Nova regra</button></div>${e.regras.length ? html`<ul class="lista">${e.regras.map((r) => html`<li><div class="item"><span class="nome">Contém "${r.texto}"</span><button class="elo" data-tirar="regras/${r.id}">Remover</button><span class="sub">${e.categoriasTodas.find((c) => c.id === r.categoriaId)?.nome}</span></div></li>`)}</ul>` : html`<p class="vazio">Ao mudar a categoria de um lançamento, marque "usar sempre" para criar uma regra.</p>`}</div>
+        <div><div class="topo"><h2>Minhas categorias</h2><button class="elo" data-acao="nova-categoria">Nova categoria</button></div>${e.categorias.length ? html`<ul class="lista">${e.categorias.map((c) => html`<li><div class="item"><span class="nome">${c.nome}</span><button class="elo" data-tirar="categorias/${c.id}">Remover</button><span class="sub">${inicial(c.tipo)}</span></div></li>`)}</ul>` : html`<p class="vazio">O app já vem com 28 categorias. Crie as que faltarem para você.</p>`}</div></section>
+      ${aparelho && html`<section class="faixa"><h2 class="topo">Backup</h2><p class="texto">Seus dados existem só neste aparelho, e apagar o app da Tela de Início apaga tudo. Guarde uma cópia no app Arquivos ou no iCloud Drive. Ela é criptografada com a sua senha.</p>
+        <p class="pequeno ${e.backupEm ? 'suave' : 'alerta'}" style="margin:10px 0 16px">${e.backupEm ? `Último backup em ${new Date(e.backupEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'Nenhum backup feito ainda'}</p>
+        <div class="acoes"><button class="botao cheio" data-acao="fazer-backup">Fazer backup</button><button class="botao" data-acao="restaurar">Restaurar</button></div></section>`}
+      ${!demo && html`<section class="faixa"><h2 class="topo">Acesso ao app</h2><div class="acoes"><button class="botao" data-acao="trocar-senha">Trocar senha</button><button class="botao" data-acao="sair">${aparelho ? 'Bloquear' : 'Sair'}</button>${aparelho && html`<button class="botao perigo" data-acao="apagar-tudo">Apagar tudo</button>`}</div></section>`}` };
+  },
+};
+
+function filtrados() {
+  const f = ui.filtro, busca = n.normalizar(f.busca), valor = n.lerValor(f.busca), desde = n.somarMeses(n.mesDe(hoje), -11);
+  return e.lancamentos.filter((l) => (f.periodo === 'mes' ? n.mesDe(l.data) === ui.mes : f.periodo === 'ano' ? n.mesDe(l.data) >= desde : true)
+    && (!f.conta || l.contaId === f.conta) && (!f.categoria || l.categoria.id === f.categoria) && (!f.natureza || l.natureza === f.natureza)
+    && (!busca || n.normalizar(`${l.titulo} ${l.descricao} ${l.nota ?? ''}`).includes(busca) || (valor != null && Math.abs(l.valor) === Math.abs(valor))));
+}
+function desenharExtrato() {
+  const lista = filtrados(), dias = new Map();
+  for (const l of lista.slice(0, ui.limite)) dias.set(l.data, [...(dias.get(l.data) ?? []), l]);
+  por($('#extrato'), lista.length ? html`${trio(n.resumir(lista))}<div class="topo" style="margin:0"><span class="suave pequeno">${lista.length} ${lista.length === 1 ? 'lançamento' : 'lançamentos'}</span>${!demo && html`<button class="elo" data-acao="exportar">Baixar planilha (CSV)</button>`}</div>
+    ${[...dias].map(([d, ls]) => html`<h3 class="dia"><span>${inicial(diaSemana(d))}${d.slice(0, 4) !== hoje.slice(0, 4) && ` de ${d.slice(0, 4)}`}</span><span>${lista.length <= ui.limite && comSinal(ls.filter((l) => l.contabiliza).reduce((s, l) => s + l.valor, 0))}</span></h3><ul class="lista">${ls.map((l) => linhaLancamento(l))}</ul>`)}
+    ${lista.length > ui.limite && html`<p style="margin-top:20px"><button class="botao" data-acao="mostrar-mais">Mostrar mais ${Math.min(150, lista.length - ui.limite)}</button></p>`}`
+    : html`<div class="vazio">Nada encontrado com esses filtros.<br><button class="botao" data-acao="limpar-filtros">Limpar filtros</button></div>`);
+}
+
+/* ---------- diálogos ---------- */
+function abrir(titulo, campos, salvar, { excluir, botao = 'Salvar' } = {}) {
+  por(dialogo, html`<form novalidate><h2 id="dialogo-titulo">${titulo}</h2>${campos}<p class="erro" role="alert"></p><div class="acoes"><button class="botao cheio" value="ok">${botao}</button><button type="button" class="botao" data-fechar>Cancelar</button>${excluir && html`<button type="button" class="botao perigo" data-excluir>${excluir[0]}</button>`}</div></form>`);
+  const form = $('form', dialogo);
+  form.addEventListener('input', () => { $('.erro', form).textContent = ''; });
+  const executar = async (f) => {
+    const botoes = form.querySelectorAll('.acoes button'); $('.erro', form).textContent = ''; botoes.forEach((b) => { b.disabled = true; });
+    try { await f(); dialogo.close(); } catch (erro) { $('.erro', form).textContent = erro.message; botoes.forEach((b) => { b.disabled = false; }); }
+  };
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); executar(() => salvar(Object.fromEntries(new FormData(form)), form)); });
+  $('[data-excluir]', form)?.addEventListener('click', () => executar(excluir[1]));
+  dialogo.showModal();
+}
+const confirmar = (titulo, texto, botao, f) => abrir(titulo, html`<p>${texto}</p>`, f, { botao });
+const exigirValor = (s, nome, min = 1) => { const v = n.lerValor(s); if (v == null || v < min) throw new Error(`Confira ${nome}. Exemplo: 1.234,56`); return v; };
+const valorOpcional = (s, nome) => (String(s ?? '').trim() ? exigirValor(s, nome, 0) : null);
+const campoValor = (nome, rotulo, v, dica = '0,00') => html`<label>${rotulo}<input id="d-${nome}" name="${nome}" inputmode="decimal" autocomplete="off" value="${v}" placeholder="${dica}"></label>`;
+const campoTexto = (nome, rotulo, v = '', max = 120) => html`<label>${rotulo}<input id="d-${nome}" name="${nome}" maxlength="${max}" autocomplete="off" value="${v}"></label>`;
+async function enviar(metodo, caminho, corpo, recado) { await chamar(metodo, `/api/${caminho}`, corpo); await carregar(); avisar(recado); }
+
+const direcao = (v) => html`<div class="escolha" role="radiogroup" aria-label="Direção">${[['-1', 'Saída'], ['1', 'Entrada']].map(([x, t]) => html`<label>${t}<input type="radio" name="sinal" value="${x}" ${String(v) === x ? html`checked` : ''}></label>`)}</div>`;
+function novoLancamento() {
+  const contas = e.contas.filter((c) => c.origem === 'manual');
+  if (!contas.length) return novaConta();
+  abrir('Novo lançamento', html`${direcao(-1)}${campoValor('valor', 'Valor')}${campoTexto('descricao', 'Descrição')}
+    <div class="par"><label>Data<input id="d-data" type="date" name="data" value="${hoje}"></label><label>Conta<select id="d-conta" name="contaId">${opcoes(contas.map((c) => [c.id, c.nome]))}</select></label></div>
+    <label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('outros')}</select></label>
+    <div class="par"><label>Repetição<select id="d-modo" name="modo">${opcoes([['nao', 'Não repetir'], ['repetir', 'Todo mês, mesmo valor'], ['parcelar', 'Dividir em parcelas']])}</select></label><label>Quantos meses<input id="d-vezes" name="vezes" type="number" min="2" max="60" value="2" inputmode="numeric" disabled></label></div>
+    <p class="suave pequeno">Só para contas manuais. O extrato dos bancos conectados chega sozinho.</p>`, async (d) => {
+    const vezes = d.modo === 'nao' ? 1 : Number(d.vezes);
+    if (d.modo !== 'nao' && !(Number.isInteger(vezes) && vezes >= 2 && vezes <= 60)) throw new Error('Escolha entre 2 e 60 meses.');
+    if (!n.dataValida(d.data)) throw new Error('Confira a data.');
+    await enviar('POST', 'lancamentos', { itens: n.gerarSerie({ contaId: d.contaId, categoriaId: d.categoriaId, descricao: d.descricao.trim(), data: d.data, valor: exigirValor(d.valor, 'o valor') * Number(d.sinal) }, d.modo, vezes) }, vezes > 1 ? `${vezes} lançamentos salvos` : 'Lançamento salvo');
+  });
+  $('#d-modo').addEventListener('change', (ev) => { $('#d-vezes').disabled = ev.target.value === 'nao'; });
+}
+function editarLancamento(id) {
+  const l = e.lancamentos.find((x) => x.id === id), manual = l.origem === 'manual', serie = manual && l.serie && e.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
+  abrir(manual ? 'Editar lançamento' : comSinal(l.valor, l.moeda), html`${manual ? html`${direcao(l.valor < 0 ? -1 : 1)}${campoValor('valor', 'Valor', paraCampo(Math.abs(l.valor)))}<label>Data<input id="d-data" type="date" name="data" value="${l.data}"></label>` : html`<p class="suave">${juntar(dataCurta(l.data), l.conta?.nome, l.descricaoUsuario && `no banco: ${l.descricao}`)}</p>`}
+    ${campoTexto('descricao', 'Descrição', l.titulo)}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
+    ${!manual && html`<label class="marcar"><input type="checkbox" id="d-sempre" name="sempre"> Usar sempre esta categoria para "${n.semParcela(l.descricao)}"</label>`}
+    ${campoTexto('nota', 'Nota', l.nota ?? '', 500)}<label class="marcar"><input type="checkbox" id="d-ignorada" name="ignorada" ${l.ignorada ? html`checked` : ''}> Ignorar nas somas do mês</label>`, async (d) => {
+    const corpo = { categoriaId: d.categoriaId, descricao: d.descricao.trim(), nota: d.nota.trim(), ignorada: Boolean(d.ignorada) };
+    if (manual) { if (!n.dataValida(d.data)) throw new Error('Confira a data.'); Object.assign(corpo, { data: d.data, valor: exigirValor(d.valor, 'o valor') * Number(d.sinal) }); }
+    // Sem mudança de categoria, continua valendo a automática (ou a regra), que pode melhorar numa próxima leitura.
+    else if (d.sempre || (d.categoriaId === l.categoria.id && !l.categoriaUsuario)) corpo.categoriaId = null;
+    if (d.sempre) await chamar('POST', '/api/regras', { texto: n.semParcela(l.descricao).slice(0, 80), categoriaId: d.categoriaId });
+    await enviar('PATCH', `lancamentos/${id}`, corpo, 'Lançamento salvo');
+  }, { excluir: manual && ['Excluir', () => enviar('DELETE', `lancamentos/${id}`, { proximas: false }, 'Lançamento excluído')] });
+  if (serie) { const b = document.createElement('button'); b.type = 'button'; b.className = 'botao perigo'; b.textContent = 'Excluir este e os próximos'; b.addEventListener('click', () => { dialogo.close(); confirmar('Excluir a série?', 'Este lançamento e todos os seguintes da mesma série serão excluídos.', 'Excluir', () => enviar('DELETE', `lancamentos/${id}`, { proximas: true }, 'Série excluída')); }); $('.acoes', dialogo).append(b); }
+}
+function novaConta(c) {
+  abrir(c ? 'Editar conta' : 'Nova conta manual', html`${campoTexto('nome', 'Nome', c?.nome, 60)}${campoValor('saldo', 'Saldo inicial', c ? paraCampo(c.saldoInicial) : '')}<p class="suave pequeno">Para dinheiro em espécie ou contas fora do Open Finance. O saldo de hoje é o inicial mais os lançamentos.</p>`, (d) => {
+    const s = d.saldo.trim() ? n.lerValor(d.saldo) : 0; if (s == null) throw new Error('Confira o saldo inicial. Exemplo: 1.234,56');
+    return enviar(c ? 'PATCH' : 'POST', c ? `contas/${c.id}` : 'contas', { nome: d.nome, saldoInicial: s }, 'Conta salva');
+  }, { excluir: c && ['Excluir', async () => { setTimeout(() => confirmar(`Excluir ${c.nome}?`, 'Os lançamentos desta conta também serão excluídos. Não dá para desfazer.', 'Excluir', () => enviar('DELETE', `contas/${c.id}`, {}, 'Conta excluída'))); }] });
+}
+function editarOrcamento(id) {
+  const o = e.orcamentos.find((x) => x.categoriaId === id), livres = (c) => c.tipo === 'despesa' && !e.orcamentos.some((x) => x.categoriaId === c.id);
+  abrir(o ? e.categoriasTodas.find((c) => c.id === id).nome : 'Definir limite', html`${o ? '' : html`<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('', livres)}</select></label>`}${campoValor('limite', 'Limite por mês', o ? paraCampo(o.limite) : '')}`,
+    (d) => enviar('PUT', `orcamentos/${encodeURIComponent(id ?? d.categoriaId)}`, { limite: exigirValor(d.limite, 'o limite') }, 'Limite salvo'), { excluir: o && ['Remover', () => enviar('PUT', `orcamentos/${encodeURIComponent(id)}`, { limite: 0 }, 'Limite removido')] });
+}
+function editarMeta(m) {
+  abrir(m ? 'Editar meta' : 'Nova meta', html`${campoTexto('nome', 'Nome', m?.nome, 60)}<div class="par">${campoValor('alvo', 'Quanto quer juntar', m ? paraCampo(m.alvo) : '')}${campoValor('guardado', 'Quanto já guardou', m ? paraCampo(m.guardado) : '')}</div><label>Prazo (opcional)<input id="d-prazo" type="date" name="prazo" value="${m?.prazo}"></label>`,
+    (d) => enviar(m ? 'PATCH' : 'POST', m ? `metas/${m.id}` : 'metas', { nome: d.nome, alvo: exigirValor(d.alvo, 'o valor da meta'), guardado: valorOpcional(d.guardado, 'o valor guardado') ?? 0, prazo: d.prazo || null }, 'Meta salva'), { excluir: m && ['Excluir', () => enviar('DELETE', `metas/${m.id}`, {}, 'Meta excluída')] });
+}
+function editarPosicao(i) {
+  const classes = [['CRIPTO', 'Cripto'], ['STOCK', 'Ações'], ['REAL_ESTATE_FUND', 'Fundos imobiliários'], ['ETF', 'ETFs e BDRs'], ['TREASURY', 'Tesouro Direto'], ['CDB', 'Renda fixa bancária'], ['DEBENTURES', 'Crédito privado'], ['RETIREMENT', 'Previdência'], ['OUTROS', 'Outros']];
+  abrir(i ? 'Atualizar posição' : 'Adicionar posição', html`${campoTexto('nome', 'Nome', i?.nome)}<div class="par"><label>Classe<select id="d-subtipo" name="subtipo">${opcoes(classes, i?.subtipo)}</select></label>${campoTexto('instituicao', 'Onde está (opcional)', i?.instituicao ?? '', 60)}</div><div class="par">${campoValor('saldo', 'Valor hoje', i ? paraCampo(i.saldo) : '')}${campoValor('aplicado', 'Valor aplicado (opcional)', paraCampo(i?.aplicado))}</div><label>Vencimento (opcional)<input id="d-vencimento" type="date" name="vencimento" value="${i?.vencimento}"></label><p class="suave pequeno">Posições manuais não se atualizam sozinhas: volte aqui quando o valor mudar.</p>`,
+    (d) => enviar(i ? 'PATCH' : 'POST', i ? `investimentos/${i.id}` : 'investimentos', { nome: d.nome, subtipo: d.subtipo, instituicao: d.instituicao, saldo: exigirValor(d.saldo, 'o valor de hoje', 0), aplicado: valorOpcional(d.aplicado, 'o valor aplicado'), vencimento: d.vencimento || null }, 'Posição salva'), { excluir: i && ['Excluir', () => enviar('DELETE', `investimentos/${i.id}`, {}, 'Posição excluída')] });
+}
+
+/* ---------- ações ---------- */
+const acoes = {
+  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(),
+  'nova-regra': () => abrir('Nova regra', html`${campoTexto('texto', 'Quando a descrição contiver', '', 80)}<label>Usar a categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('')}</select></label>`, (d) => enviar('POST', 'regras', { texto: d.texto.trim(), categoriaId: d.categoriaId }, 'Regra salva')),
+  'nova-categoria': () => abrir('Nova categoria', html`${campoTexto('nome', 'Nome', '', 40)}<div class="escolha" role="radiogroup" aria-label="Tipo"><label>Despesa<input type="radio" name="tipo" value="despesa" checked></label><label>Receita<input type="radio" name="tipo" value="receita"></label></div>`, (d) => enviar('POST', 'categorias', { nome: d.nome.trim(), tipo: d.tipo }, 'Categoria criada')),
+  'mostrar-mais': () => { ui.limite += 150; desenharExtrato(); },
+  'limpar-filtros': () => { ui.filtro = { busca: '', conta: '', categoria: '', natureza: '', periodo: 'mes' }; desenhar(); },
+  exportar: () => entregar(`abfi-${ui.filtro.periodo === 'mes' ? ui.mes : hoje}.csv`, n.paraCsv(filtrados()), 'text/csv'),
+  async 'fazer-backup'() {
+    try {
+      const { nome, conteudo } = await chamar('GET', '/api/backup');
+      if (await entregar(nome, conteudo, 'application/json')) await enviar('POST', 'backup-feito', {}, 'Backup feito');
+    } catch (erro) { avisar(erro.message); }
+  },
+  restaurar: () => abrir('Restaurar backup', html`${e && html`<p>O que está no app agora será substituído pelo backup.</p>`}<label>Arquivo do backup<input id="d-arquivo" name="arquivo" type="file" accept=".json,application/json"></label><label>Senha do backup<input id="d-senha" name="senha" type="password" autocomplete="current-password"></label><p class="suave pequeno">É a senha que valia quando ele foi feito. Ela passa a ser a senha do app.</p>`, async (d) => {
+    if (!d.arquivo?.size) throw new Error('Escolha o arquivo do backup.');
+    await chamar('POST', '/api/restaurar', { arquivo: await d.arquivo.text(), senha: d.senha }); await carregar(); avisar('Backup restaurado');
+  }, { botao: 'Restaurar' }),
+  'apagar-tudo': () => abrir(e ? 'Apagar tudo?' : 'Esqueceu a senha?', html`<p>${e ? '' : 'Não há como recuperar a senha, porque é ela que abre os seus dados. Se você tem um backup, cancele e restaure. '}Apagar remove deste aparelho os lançamentos, as metas, os limites e as conexões. Os bancos voltam ao conectar de novo; o que você digitou à mão, só com um backup.</p><label>Para confirmar, digite APAGAR<input id="d-confirma" name="confirma" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>`, async (d) => {
+    if (d.confirma.trim().toUpperCase() !== 'APAGAR') throw new Error('Digite APAGAR para confirmar.');
+    await chamar('POST', '/api/apagar-tudo'); location.reload();
+  }, { botao: 'Apagar tudo' }),
+  async sincronizar(b) { b.disabled = true; b.textContent = 'Buscando…'; try { await enviar('POST', 'sincronizar', {}, 'Dados atualizados'); } catch (erro) { avisar(erro.message); desenhar(); } },
+  'trocar-credenciais': () => confirmar('Remover as credenciais?', 'O app para de buscar dados novos. O que já foi trazido continua aqui. Para revogar o acesso de vez, use também a página Acesso via API do Passport.', 'Remover', () => enviar('DELETE', 'pluggy', {}, 'Credenciais removidas')),
+  'trocar-senha': () => abrir('Trocar senha', html`<label>Senha atual<input id="d-atual" name="atual" type="password" autocomplete="current-password"></label><label>Senha nova<input id="d-nova" name="nova" type="password" autocomplete="new-password"></label><p class="suave pequeno">${aparelho ? 'Backups antigos continuam abrindo só com a senha antiga. Faça um novo depois de trocar.' : 'Os outros aparelhos vão precisar entrar de novo.'}</p>`, (d) => enviar('PUT', 'senha', d, 'Senha trocada')),
+  'usar-navegador': comecar,
+  sair: async () => { await chamar('POST', '/api/sair'); location.reload(); },
+};
+const envios = {
+  credenciais: (d) => enviar('PUT', 'pluggy', { clientId: d.clientId.trim(), clientSecret: d.clientSecret.trim() }, 'Credenciais verificadas'),
+  conectar: (d) => enviar('POST', 'conexoes', { itemId: d.itemId.trim() }, 'Instituição conectada'),
+};
+app.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.acao) acoes[d.acao](b);
+  else if (d.mes) { ui.mes = n.somarMeses(ui.mes, Number(d.mes)); if (ui.filtro.periodo !== 'mes') ui.filtro.periodo = 'mes'; ui.limite = 150; desenhar(); $(`[data-mes="${d.mes}"]`)?.focus({ preventScroll: true }); }
+  else if (d.lancamento) editarLancamento(d.lancamento);
+  else if (d.conta) novaConta(e.contas.find((c) => c.id === d.conta));
+  else if (d.orcamento) editarOrcamento(d.orcamento);
+  else if (d.meta) editarMeta(e.metas.find((m) => m.id === d.meta));
+  else if (d.posicao) editarPosicao(e.investimentos.find((i) => i.id === d.posicao));
+  else if (d.tirar) confirmar('Remover?', d.tirar.startsWith('categorias') ? 'Os lançamentos voltam para a categoria automática. Regras e limites desta categoria também saem.' : 'Os lançamentos voltam para a categoria automática.', 'Remover', () => enviar('DELETE', d.tirar, {}, 'Removido'));
+  else if (d.desconectar) confirmar('Remover esta instituição?', 'Contas, extrato, cartões e investimentos dela saem do app, com as suas edições. A autorização no Passport continua até você revogar por lá.', 'Remover', () => enviar('DELETE', `conexoes/${d.desconectar}`, {}, 'Instituição removida'));
+});
+app.addEventListener('submit', async (ev) => {
+  const f = envios[ev.target.dataset.envio]; if (!f) return; ev.preventDefault();
+  const form = ev.target, b = $('button', form), rotulo = b.textContent, erro = $('.erro', form); erro.textContent = ''; b.disabled = true; b.textContent = 'Um momento…';
+  try { await f(Object.fromEntries(new FormData(form))); } catch (x) { erro.textContent = x.message; b.disabled = false; b.textContent = rotulo; }
+});
+app.addEventListener('input', (ev) => { const m = ev.target.id?.match(/^f-(\w+)$/); if (m) { ui.filtro[m[1]] = ev.target.value; ui.limite = 150; desenharExtrato(); } });
+dialogo.addEventListener('click', (ev) => { if (ev.target.closest('[data-fechar]')) dialogo.close(); });
+// O evento chega depois de fechar; se outro diálogo já abriu no lugar, não mexe nele.
+dialogo.addEventListener('close', () => { if (!dialogo.open) dialogo.replaceChildren(); });
+
+let sumir;
+function avisar(texto) { const r = $('#recado'); r.textContent = texto; clearTimeout(sumir); sumir = setTimeout(() => { r.textContent = ''; }, 3500); }
+
+/* ---------- partida ---------- */
+function desenhar() {
+  hoje = n.dataLocal();
+  const t = telas[rota]();
+  por(app, html`<div id="casca"><nav id="menu" aria-label="Principal"><p class="marca">${MARCA}</p>${MENU.map(([id, nome, d], i) => html`<a href="#${id}" class="${i === MENU.length - 1 ? 'rodape' : ''}" ${id === rota ? html`aria-current="page"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${nome}</a>`)}</nav><main>${demo && html`<p class="demo">Demonstração com dados fictícios. O que você mudar some ao recarregar.</p>`}${t.corpo}</main></div>`);
+  t.depois?.();
+}
+async function carregar() { e = n.preparar(await chamar('GET', '/api/estado')); desenhar(); }
+function telaDeAcesso(nova) {
+  por(app, html`<div id="acesso" class="campo"><div><p class="marca">${MARCA}</p><p class="suave">${nova ? 'Crie a senha que protege seus dados neste aparelho. Guarde-a: não há como recuperá-la.' : 'Entre para ver suas finanças.'}</p>
+    <form><label>Senha<input id="senha" name="senha" type="password" required autocomplete="${nova ? 'new-password' : 'current-password'}"></label>${nova && html`<label>Repita a senha<input id="senha2" name="repetida" type="password" required autocomplete="new-password"></label>`}<p class="erro" role="alert"></p><button class="botao cheio">${nova ? 'Criar senha' : 'Entrar'}</button></form>
+    ${aparelho && html`<p class="saidas"><button class="elo" data-acao="restaurar">Restaurar um backup</button>${!nova && html`<button class="elo" data-acao="apagar-tudo">Esqueci a senha</button>`}</p>`}</div></div>`);
+  $('#senha').focus();
+  $('form', app).addEventListener('submit', async (ev) => {
+    ev.preventDefault(); const d = Object.fromEntries(new FormData(ev.target)), erro = $('.erro', ev.target), b = $('button', ev.target); erro.textContent = '';
+    if (nova && d.senha !== d.repetida) { erro.textContent = 'As duas senhas estão diferentes.'; return; }
+    b.disabled = true;
+    try { await chamar('POST', nova ? '/api/primeiro-acesso' : '/api/entrar', { senha: d.senha }); await carregar(); buscarNovidades(); } catch (x) { erro.textContent = x.message; b.disabled = false; }
+  });
+}
+// No iPhone, o Safari e o app da Tela de Início guardam dados separados: criar a senha no Safari deixaria tudo no lugar errado.
+const noIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const instalado = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function telaDeInstalacao() {
+  por(app, html`<div id="acesso" class="campo"><div><p class="marca">${MARCA}</p><p class="suave">Instale o app no seu iPhone em três passos.</p>
+    <ol class="passos"><li><div><h3>Toque em Compartilhar</h3><p>É o quadrado com a seta para cima. Se não aparecer, toque antes no botão com três pontos.</p></div></li>
+      <li><div><h3>Escolha Adicionar à Tela de Início</h3><p>Role a lista se precisar. Deixe ligada a opção de abrir como app, se ela aparecer.</p></div></li>
+      <li><div><h3>Abra o AbFi pelo ícone</h3><p>Crie sua senha lá, e não aqui no navegador.</p></div></li></ol>
+    <p class="saidas"><a class="elo" href="?demo">Ver com dados fictícios</a><button class="elo" data-acao="usar-navegador">Usar no navegador mesmo assim</button></p></div></div>`);
+}
+function lerRota() { const r = location.hash.slice(1); rota = Object.hasOwn(telas, r) ? r : 'resumo'; }
+addEventListener('hashchange', () => { if (!e) return; lerRota(); ui.limite = 150; dialogo.close(); desenhar(); scrollTo(0, 0); });
+// Ao voltar para o app, busca o que mudou, sem interromper quem está no meio de um formulário.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && e && !demo && livre()) carregar().then(buscarNovidades, (x) => { if (x.status === 401) location.reload(); }); });
+const livre = () => !dialogo.open && !/INPUT|SELECT/.test(document.activeElement?.tagName);
+async function buscarNovidades() { if ((await atualizarSePreciso().catch(() => false)) && livre()) { await carregar(); avisar('Dados atualizados'); } }
+async function comecar() {
+  const s = await chamar('GET', '/api/sessao');
+  if (s.dentro) await carregar(); else telaDeAcesso(!s.temSenha);
+}
+try {
+  lerRota();
+  if (!CSS.supports('color', 'light-dark(#fff, #000)')) throw new Error('Este app precisa de um navegador mais novo. No iPhone, atualize para o iOS 17.5 ou mais recente.');
+  if (aparelho && noIphone && !instalado) telaDeInstalacao(); else await comecar();
+} catch (x) { por(app, html`<p class="abrindo alerta">${x.message}</p>`); }
+if (!demo && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
