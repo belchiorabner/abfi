@@ -10,6 +10,7 @@ import { criarCliente } from '../public/js/motor/cliente.js';
 import { abrir, deArquivo, derivar, fechar, paraArquivo } from '../public/js/motor/cofre.js';
 import { explicarErro } from '../public/js/motor/conversao.js';
 import { abrirMotor } from '../public/js/motor/sqlite.js';
+import { preparar } from '../public/js/nucleo.js';
 import { abrirBanco } from '../server/banco.js';
 
 const HOJE = '2026-12-20', ITEM = '8f3c1a2b-0000-4000-8000-000000000001', CREDENCIAIS = { clientId: 'id', clientSecret: 'certo' };
@@ -94,6 +95,19 @@ test('servidor e iPhone chegam exatamente ao mesmo estado', async () => {
   assert.equal(dois.transacoes.length, 10); assert.equal(dois.transacoes.find((t) => t.id === 'd').descricaoUsuario, 'Presente'); assert.equal(dois.historico.length, 1); assert.equal(dois.historico[0].bens, 30000000); assert.equal(dois.bens[0].avaliadoEm, HOJE);
   assert.deepEqual([tres.transacoes.length, tres.investimentos.length, tres.faturas.length, tres.contas.length], [3, 1, 0, 1]);
   assert.match(a.recusas[0], /recusou o acesso/); assert.match(a.recusas[1], /não encontrou este itemId/); assert.ok(!a.recusas.includes('passou'));
+});
+
+test('renomear uma parcela renomeia as outras, volta ao nome do banco e mantém o resto de cada uma', async () => {
+  for (const { b } of [noServidor(), await noAparelho()]) {
+    iniciar(b); b.gravar('contas', { id: 'k', origem: 'pluggy', tipo: 'CREDIT', nome: 'Cartão' }); const api = criarApi({ b, criarCliente: null, hoje: () => HOJE });
+    const parcela = (i) => b.gravar('transacoes', { id: `p${i}`, contaId: 'k', origem: 'pluggy', data: `2026-1${i - 1}-08`, dataOrigem: `2026-1${i - 1}-08`, descricao: `LOJA ${i}/4`, valor: -5000, categoriaAuto: 'compras', parcela: i, parcelas: 4, dataCompra: '2026-10-08' });
+    [1, 2].forEach(parcela); const nomes = () => b.todos("SELECT descricaoUsuario AS d FROM transacoes WHERE contaId = 'k' ORDER BY id").map((x) => x.d), editar = (id, descricao, mais) => api.atender('PATCH', `/api/lancamentos/${id}`, { categoriaId: null, descricao, nota: '', ignorada: false, ...mais });
+    await editar('p2', 'Sofá', { nota: 'só desta', categoriaId: 'lazer' }); assert.deepEqual(nomes(), ['Sofá', 'Sofá']); assert.deepEqual(b.todos("SELECT nota, categoriaUsuario FROM transacoes WHERE id = 'p1'"), [{ nota: null, categoriaUsuario: null }]);
+    parcela(3); const l = preparar(await api.atender('GET', '/api/estado', {})).lancamentos.find((x) => x.id === 'p3'); assert.deepEqual([l.titulo, l.emParcelas], ['Sofá', true]); assert.deepEqual(nomes(), ['Sofá', 'Sofá', null]);
+    await editar('p3', 'Sofá novo 3/4'); assert.deepEqual(nomes(), ['Sofá novo 1/4', 'Sofá novo 2/4', 'Sofá novo 3/4']); await editar('p1', 'LOJA 1/4'); assert.deepEqual(nomes(), [null, null, null]);
+    await api.atender('POST', '/api/lancamentos', { itens: [1, 2].map((p) => ({ contaId: 'c-carteira', data: `2026-12-0${p}`, descricao: 'Curso', valor: -100, categoriaId: 'educacao', parcela: p, parcelas: 2 })) });
+    const [c1, c2] = b.todos("SELECT id FROM transacoes WHERE origem = 'manual' ORDER BY data"); await editar(c1.id, 'Inglês', { categoriaId: 'educacao', data: '2026-12-01', valor: -100 }); assert.deepEqual(b.um('SELECT descricao, data FROM transacoes WHERE id = ?', c2.id), { descricao: 'Inglês', data: '2026-12-02' });
+  }
 });
 
 test('bens: valida, só muda a data quando o valor muda e, ao excluir, corrige o ponto do dia', async () => {

@@ -56,6 +56,24 @@ test('bens entram no patrimônio só pela parte já paga, e uma dívida maior qu
   const p = n.patrimonio(conta, [], [{ valor: 50000000, divida: 20000000 }, { valor: 7000000, divida: 0 }]); assert.deepEqual([p.bens, p.total], [37000000, 37001000]);
   assert.equal(n.patrimonio(conta, [], [{ valor: 5000, divida: 8000 }]).total, -2000); assert.equal(n.patrimonio(conta, []).total, 1000);
 });
+test('renomear vale para a compra inteira, inclusive a parcela que chega depois, e não alcança compra parecida', () => {
+  const p = (id, parcela, data, valor, mais = {}) => t(data, valor, 'compras', { id, contaId: 'k', origem: 'pluggy', descricao: `LOJA AZUL ${parcela}/3`, parcela, parcelas: 3, dataCompra: null, ...mais });
+  const nomes = (lista) => Object.fromEntries(com(lista).lancamentos.map((l) => [l.id, l.titulo])), alvo = (lista, id, nome) => n.nomesDaCompra(lista, id, nome).map((x) => [x.id, x.nome]);
+  const a = [p('a1', 1, '2026-10-31', -3334), p('a2', 2, '2026-12-01', -3333), p('a3', 3, '2026-12-31', -3333)];
+  const outras = [p('valor', 2, '2026-11-30', -9000), p('mes', 3, '2027-02-20', -3333), p('mesma', 1, '2026-10-31', -3333), p('conta', 2, '2026-11-30', -3333, { contaId: 'outra' }), p('vezes', 2, '2026-11-30', -3333, { parcelas: 6, descricao: 'LOJA AZUL 2/6' }), p('nome', 2, '2026-11-30', -3333, { descricao: 'LOJA VERDE 2/3' }), t('2026-11-30', -3333, 'compras', { id: 'avista', contaId: 'k', origem: 'pluggy', descricao: 'LOJA AZUL' })];
+  assert.deepEqual(alvo([...a, ...outras], 'a2', 'Sofá'), [['a1', 'Sofá'], ['a3', 'Sofá']]); assert.deepEqual(alvo(a, 'a2', 'Sofá 2/3'), [['a1', 'Sofá 1/3'], ['a3', 'Sofá 3/3']]); assert.deepEqual(alvo(a, 'a2', null), [['a1', null], ['a3', null]]);
+  const lista = [{ ...a[0], descricaoUsuario: 'Sofá' }, a[1], a[2], ...outras], r = nomes(lista); assert.deepEqual([r.a1, r.a2, r.a3], ['Sofá', 'Sofá', 'Sofá']); for (const o of outras) assert.equal(r[o.id], o.descricao);
+  // com a data da compra: decide por ela, mesmo que o banco a empurre um mês por parcela
+  const d = (id, parcela, dataCompra, data = `2026-1${parcela - 1}-15`) => p(id, parcela, data, -5000, { dataCompra });
+  assert.deepEqual(alvo([d('x1', 1, '2026-10-03'), d('x2', 2, '2026-10-03'), d('y1', 1, '2026-10-20'), d('y2', 2, '2026-10-20')], 'y1', 'B'), [['y2', 'B']]); assert.deepEqual(alvo([d('x1', 1, '2026-10-31'), d('x2', 2, '2026-11-30'), d('x3', 3, '2026-12-31')], 'x3', 'C'), [['x1', 'C'], ['x2', 'C']]);
+  // bancos que só escrevem a parcela no texto, no fim ou no meio
+  const s = (id, descricao, data, mais = {}) => t(data, -700, 'compras', { id, contaId: 'k', origem: 'pluggy', descricao, ...mais });
+  assert.deepEqual(alvo([s('s1', 'Curso - Parcela 1/4', '2026-10-05'), s('s2', 'Curso - Parcela 2/4', '2026-11-05'), s('s3', 'Curso 05/12', '2026-12-05')], 's1', 'Inglês'), [['s2', 'Inglês']]);
+  assert.deepEqual(alvo([s('m1', 'MKT 01/10 SAO PAULO', '2026-10-05', { parcela: 1, parcelas: 10 }), s('m2', 'MKT 02/10 SAO PAULO', '2026-11-05', { parcela: 2, parcelas: 10 })], 'm2', 'TV'), [['m1', 'TV']]);
+  // nas contas manuais, só parcelas da mesma série; o que se repete todo mês continua com nome próprio
+  const m = (id, serie, mais) => t('2026-12-01', -100, 'compras', { id, contaId: 'c', origem: 'manual', descricao: 'Curso', serie, ...mais });
+  assert.deepEqual(alvo([m('1', 's', { parcela: 1, parcelas: 2 }), m('2', 's', { parcela: 2, parcelas: 2 }), m('3', 'z', { parcela: 2, parcelas: 2 })], '1', 'Aula'), [['2', 'Aula']]); assert.deepEqual(alvo([m('1', 's'), m('2', 's')], '1', 'Aula'), []);
+});
 test('orçamento e metas', () => {
   const e = com([t('2026-12-02', -30000, 'mercado')], { orcamentos: [{ categoriaId: 'mercado', limite: 25000 }, { categoriaId: 'lazer', limite: 10000 }] });
   const o = n.acompanharOrcamentos(e, '2026-12', HOJE);

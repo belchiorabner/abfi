@@ -32,6 +32,7 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 - **Pagamento de fatura não conta como gasto**, porque as compras já foram contadas no cartão. Sem nenhum cartão conectado, o pagamento conta. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
 - **Aplicações, resgates e transferências entre suas contas** ficam fora de "Entrou" e "Saiu".
 - **Compras no cartão contam no mês da compra**, e parcelas, no mês de cada parcela.
+- **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
 - **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
 - **Imóveis, veículos e outros bens** você cadastra em Bens, no Resumo, e atualiza quando o valor mudar. Se houver financiamento, só a parte já paga entra no patrimônio. Incluir ou reavaliar um bem também move a linha de evolução.

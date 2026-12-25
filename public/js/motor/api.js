@@ -1,6 +1,6 @@
 // Rotas e validação. O servidor chega aqui por HTTP; no iPhone, a própria tela chama direto.
 import { CATEGORIAS } from '../categorias.js';
-import { TIPOS_DE_BEM, dataValida } from '../nucleo.js';
+import { TIPOS_DE_BEM, dataValida, nomesDaCompra } from '../nucleo.js';
 import { explicarErro } from './conversao.js';
 import { contasComSaldo, registrarDia, sincronizar } from './sincronia.js';
 
@@ -82,8 +82,12 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       const novo = { categoriaUsuario: d.categoriaId == null ? null : categoria(d.categoriaId), nota: opcional(d.nota, 'a nota', 500), ignorada: d.ignorada ? 1 : 0 };
       if (t.origem === 'manual') Object.assign(novo, lancamento({ ...d, contaId: t.contaId }), { dataOrigem: d.data });
       else { const desc = opcional(d.descricao, 'a descrição', 500); novo.descricaoUsuario = desc === t.descricao ? null : desc; }
-      const cols = Object.keys(novo);
-      b.executar(`UPDATE transacoes SET ${cols.map((c) => `${c} = ?`)} WHERE id = ?`, ...cols.map((c) => novo[c]), id);
+      const cols = Object.keys(novo), manual = t.origem === 'manual';
+      const irmas = nomesDaCompra(b.todos('SELECT * FROM transacoes WHERE contaId = ?', t.contaId), id, manual ? novo.descricao : novo.descricaoUsuario);
+      b.transacao(() => {
+        b.executar(`UPDATE transacoes SET ${cols.map((c) => `${c} = ?`)} WHERE id = ?`, ...cols.map((c) => novo[c]), id);
+        for (const x of irmas) b.executar(`UPDATE transacoes SET ${manual ? 'descricao' : 'descricaoUsuario'} = ? WHERE id = ?`, !manual && x.nome === x.descricao ? null : x.nome, x.id);
+      });
     },
     'DELETE /api/lancamentos/:id': (d, id) => {
       const t = existe('transacoes', id, "AND origem = 'manual'");
