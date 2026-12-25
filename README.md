@@ -1,0 +1,86 @@
+# AbFi
+
+App de finanças pessoais no estilo do Mobills: contas, cartões, orçamento, metas e investimentos, com os dados chegando pelo Open Finance. Roda no seu computador ou inteiro dentro do iPhone.
+
+## Começar no computador
+
+1. Instale o [Node.js](https://nodejs.org) 24 LTS (24.22.1 ou mais novo).
+2. Nesta pasta, rode:
+
+   ```
+   npm ci
+   npm start
+   ```
+
+3. Abra <http://localhost:3000> e crie sua senha.
+
+Para conhecer o app com dados fictícios, abra <http://localhost:3000/?demo>.
+
+## Conectar os bancos
+
+O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy), gratuito para uso pessoal. A tela **Conexões** mostra os mesmos passos.
+
+1. No Passport, conecte seus bancos e corretoras na Carteira. A autorização acontece no app do próprio banco.
+2. Em **Acesso via API**, confirme o CPF, escolha os bancos e crie o acesso. Guarde o Client ID e o Client Secret: o secret aparece uma vez só.
+3. No AbFi, em **Conexões**, cole as duas credenciais.
+4. De volta ao Passport, em **Conexões na API**, copie o `itemId` de cada banco com o status "Disponível na API" e cole no AbFi. Os IDs da Carteira e do MCP não funcionam aqui.
+
+## O que saber antes de confiar nos números
+
+- **Não é em tempo real.** A Pluggy lê os bancos cerca de uma vez por dia. O AbFi consulta a Pluggy a cada 6 horas e no botão "Buscar dados novos".
+- **Só leitura.** O app não paga, não transfere e não investe.
+- **Pagamento de fatura não conta como gasto**, porque as compras já foram contadas no cartão. Sem nenhum cartão conectado, o pagamento conta. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
+- **Aplicações, resgates e transferências entre suas contas** ficam fora de "Entrou" e "Saiu".
+- **Compras no cartão contam no mês da compra**, e parcelas, no mês de cada parcela.
+- **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
+- **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
+- **A evolução do patrimônio** começa no dia em que você passa a usar o app: o Open Finance não informa saldos passados.
+
+## No iPhone
+
+O AbFi tem uma versão que roda inteira dentro do iPhone, sem computador ligado e sem servidor. Ela é um app da web: tem ícone na Tela de Início, abre em tela cheia e funciona sem internet com os últimos dados. Precisa do iOS 17.5 ou mais novo.
+
+1. Monte os arquivos com `npm run iphone`. Eles vão para a pasta `iphone/`. Quem recebeu o `abfi-iphone.zip` já tem essa pasta pronta.
+2. Hospede a pasta em um endereço `https://`. São só arquivos do app, sem nenhum dado seu. Duas opções gratuitas:
+   - **GitHub Pages:** envie o conteúdo da pasta para um repositório público e, em Settings, Pages, escolha a branch `main` e a pasta raiz.
+   - **Netlify Drop** (<https://app.netlify.com/drop>): pelo computador, arraste a pasta e entre com uma conta gratuita para ficar com o endereço.
+3. No iPhone, abra o endereço no Safari, toque em Compartilhar e em **Adicionar à Tela de Início**.
+4. Abra pelo ícone e crie a senha. O Safari e o app instalado guardam dados separados, então comece pelo ícone.
+
+O que muda em relação ao computador:
+
+- **Os dados ficam só naquele iPhone**, criptografados com a sua senha (AES-256). Quem hospeda os arquivos não recebe nada: o app só conversa com a Pluggy.
+- **Não há como recuperar a senha.** Guarde-a no app Senhas.
+- **Apagar o app da Tela de Início apaga os dados.** Faça backup em Conexões, de preferência todo mês, e salve no app Arquivos. O arquivo também é criptografado.
+- **A busca de dados acontece quando o app abre**, se a última leitura tiver mais de 6 horas. A linha de patrimônio ganha um ponto em cada dia em que você abre o app.
+- **O iPhone e o computador não se sincronizam.** Escolha um deles como principal.
+- **Proteja a conta da hospedagem** com verificação em duas etapas: quem controla o endereço controla o código do app.
+
+Quem prefere usar a versão do computador também no celular pode instalar o [Tailscale](https://tailscale.com) nos dois aparelhos e rodar `tailscale serve 3000` no computador, que precisa ficar ligado. Não abra a porta 3000 para a internet.
+
+## Seus dados no computador
+
+Tudo fica na pasta `data/`: o banco de dados, inclusive as credenciais da Pluggy, em um arquivo que só o seu usuário lê. O arquivo não é criptografado, então ative a criptografia do disco (FileVault ou BitLocker). Para fazer backup, pare o app e copie a pasta. Não envie `data/` nem `.env` para ninguém, nem para o GitHub: o `.gitignore` já os exclui.
+
+Esqueceu a senha? Com o app parado, rode:
+
+```
+node -e "const{DatabaseSync:D}=require('node:sqlite');new D('data/abfi.db').exec(\"DELETE FROM ajustes WHERE chave='senha'; DELETE FROM sessoes\")"
+```
+
+O próximo acesso pede uma senha nova, e os dados continuam lá.
+
+## Para quem for mexer no código
+
+| Onde | O quê |
+|---|---|
+| `public/js/nucleo.js` | todas as regras de cálculo, em funções puras |
+| `public/js/categorias.js` | categorias do app e correspondência com as da Pluggy |
+| `public/js/app.js` | telas e formulários |
+| `public/js/motor/conversao.js` | conversão dos dados da Pluggy (sinais, datas, moeda) |
+| `public/js/motor/sincronia.js` | leitura, gravação e pareamento de pagamento de fatura |
+| `public/js/motor/api.js` | rotas e validação, iguais no computador e no iPhone |
+| `public/js/motor/aparelho.js`, `cofre.js`, `sqlite.js`, `cliente.js` | só iPhone: sessão, criptografia, banco e acesso à Pluggy |
+| `server/` | só computador: servidor HTTP, senha e arquivo do banco |
+
+`npm test` roda os testes. A única dependência instalada é o SDK oficial da Pluggy; o SQLite para navegador ([sql.js](https://github.com/sql-js/sql.js), licença MIT) já vem em `public/sqlite/`. Valores são inteiros em centavos; positivo entra, negativo sai.

@@ -1,0 +1,221 @@
+// Regras de cálculo. Funções puras: mesmas entradas, mesmas saídas. Valores sempre em centavos.
+// Convenção: valor > 0 é dinheiro que entra para você; valor < 0 é dinheiro que sai.
+import { CATEGORIAS } from './categorias.js';
+
+/* ---------- datas (sempre texto AAAA-MM-DD ou AAAA-MM) ---------- */
+const doisDigitos = (n) => String(n).padStart(2, '0');
+export const dataLocal = (d = new Date()) => `${d.getFullYear()}-${doisDigitos(d.getMonth() + 1)}-${doisDigitos(d.getDate())}`;
+export const mesDe = (data) => data.slice(0, 7);
+export function somarMeses(mes, n) {
+  const [a, m] = mes.split('-').map(Number);
+  const total = a * 12 + (m - 1) + n;
+  return `${Math.floor(total / 12)}-${doisDigitos((total % 12) + 1)}`;
+}
+export function somarMesesData(data, n) {
+  const mes = somarMeses(mesDe(data), n);
+  const [a, m] = mes.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return `${mes}-${doisDigitos(Math.min(Number(data.slice(8, 10)), ultimo))}`;
+}
+const diaUtc = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
+export const diasEntre = (de, ate) => diaUtc(ate) - diaUtc(de);
+export const somarDias = (d, n) => new Date((diaUtc(d) + n) * 86400000).toISOString().slice(0, 10);
+export const dataValida = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && somarDias(d, 0) === d;
+
+/* ---------- dinheiro ---------- */
+/** "1.234,56" → 123456. Aceita também "1234.56" e "R$ 1.234". Devolve null se não for um valor. */
+export function lerValor(texto) {
+  let s = String(texto ?? '').replace(/R\$|\s/g, '').replace('−', '-');
+  if (s.includes(',')) {
+    if (!/^-?(\d{1,3}(\.\d{3})+|\d+)(,\d{1,2})?$/.test(s)) return null;
+    s = s.replaceAll('.', '').replace(',', '.');
+  } else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replaceAll('.', '');
+  if (!/^-?\d+(\.\d{1,2})?$/.test(s)) return null;
+  const v = Math.round(Number(s) * 100);
+  return Number.isSafeInteger(v) ? v : null;
+}
+export const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const soma = (lista, f) => lista.reduce((t, x) => t + f(x), 0);
+
+/* ---------- lançamentos ---------- */
+/** Repetição mensal ou parcelamento. No parcelamento, os centavos que sobram vão nas primeiras parcelas. */
+export function gerarSerie({ data, valor, descricao, ...resto }, modo, n) {
+  if (modo === 'nao') return [{ ...resto, data, valor, descricao }];
+  const sinal = Math.sign(valor), total = Math.abs(valor), base = Math.floor(total / n), sobra = total - base * n;
+  return Array.from({ length: n }, (_, i) => ({
+    ...resto, descricao, data: somarMesesData(data, i),
+    valor: modo === 'parcelar' ? sinal * (base + (i < sobra ? 1 : 0)) : valor,
+    ...(modo === 'parcelar' ? { parcela: i + 1, parcelas: n } : {}),
+  }));
+}
+
+/** Junta categoria efetiva e conta em cada lançamento. Ordem: escolha sua > regra > automática. */
+export function preparar(estado) {
+  const categorias = new Map([...CATEGORIAS, ...estado.categorias].map((c) => [c.id, c]));
+  const contas = new Map(estado.contas.map((c) => [c.id, c]));
+  const regras = estado.regras.map((r) => ({ ...r, alvo: normalizar(r.texto) }));
+  const lancamentos = estado.transacoes.map((t) => {
+    const texto = normalizar(t.descricao);
+    const id = t.categoriaUsuario ?? regras.find((r) => texto.includes(r.alvo))?.categoriaId
+      ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
+    const categoria = categorias.get(id) ?? categorias.get('outros');
+    const natureza = categoria.tipo === 'misto' ? (t.valor < 0 ? 'despesa' : 'receita') : categoria.tipo;
+    return {
+      ...t, categoria, natureza, conta: contas.get(t.contaId), titulo: t.descricaoUsuario || t.descricao,
+      contabiliza: !t.ignorada && natureza !== 'neutro' && t.moeda === 'BRL',
+    };
+  });
+  lancamentos.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : a.id < b.id ? 1 : -1));
+  return { ...estado, categoriasTodas: [...categorias.values()], lancamentos };
+}
+
+/** Estorno reduz a despesa da própria categoria em vez de virar receita. Entrou − saiu = soma dos valores. */
+function totais(lista) {
+  const ok = lista.filter((l) => l.contabiliza);
+  const entrou = soma(ok.filter((l) => l.natureza === 'receita'), (l) => l.valor);
+  const saiu = -soma(ok.filter((l) => l.natureza === 'despesa'), (l) => l.valor) || 0;
+  return { entrou, saiu, resultado: entrou - saiu };
+}
+export const resumir = totais;
+export function resumoDoMes(lancamentos, mes, hoje) {
+  const doMes = lancamentos.filter((l) => mesDe(l.data) === mes);
+  return { ...totais(doMes.filter((l) => l.data <= hoje)), previsto: totais(doMes.filter((l) => l.data > hoje)) };
+}
+export function serieMensal(lancamentos, ate, n, hoje) {
+  return Array.from({ length: n }, (_, i) => {
+    const mes = somarMeses(ate, i - n + 1);
+    return { mes, ...resumoDoMes(lancamentos, mes, hoje) };
+  });
+}
+export function despesasPorCategoria(lancamentos, mes, hoje) {
+  const mapa = new Map();
+  for (const l of lancamentos) {
+    if (!l.contabiliza || l.natureza !== 'despesa' || mesDe(l.data) !== mes || l.data > hoje) continue;
+    const x = mapa.get(l.categoria.id) ?? { categoria: l.categoria, total: 0 };
+    x.total -= l.valor;
+    mapa.set(l.categoria.id, x);
+  }
+  return [...mapa.values()].filter((x) => x.total !== 0).sort((a, b) => b.total - a.total);
+}
+
+/* ---------- patrimônio ---------- */
+export function patrimonio(contas, investimentos) {
+  const c = contas.filter((x) => x.ativa && x.moeda === 'BRL');
+  const i = investimentos.filter((x) => x.moeda === 'BRL');
+  const r = {
+    contas: soma(c.filter((x) => x.tipo === 'BANK'), (x) => x.saldo),
+    cartoes: soma(c.filter((x) => x.tipo === 'CREDIT'), (x) => x.saldo),
+    investimentos: soma(i, (x) => x.saldo),
+    foraDaSoma: contas.filter((x) => x.ativa && x.moeda !== 'BRL').length + investimentos.length - i.length,
+  };
+  return { ...r, total: r.contas + r.investimentos - r.cartoes };
+}
+
+/* ---------- planejamento ---------- */
+export function acompanharOrcamentos(estado, mes, hoje) {
+  const gastos = new Map(despesasPorCategoria(estado.lancamentos, mes, hoje).map((x) => [x.categoria.id, x.total]));
+  const nomes = new Map(estado.categoriasTodas.map((c) => [c.id, c]));
+  return estado.orcamentos.filter((o) => nomes.has(o.categoriaId)).map((o) => {
+    const gasto = gastos.get(o.categoriaId) ?? 0;
+    return { categoria: nomes.get(o.categoriaId), limite: o.limite, gasto, restante: o.limite - gasto, fracao: gasto / o.limite, estourou: gasto > o.limite };
+  }).sort((a, b) => b.fracao - a.fracao);
+}
+export function acompanharMeta(meta, hoje) {
+  const falta = Math.max(0, meta.alvo - meta.guardado);
+  const meses = meta.prazo ? Math.max(1, (+meta.prazo.slice(0, 4) - +hoje.slice(0, 4)) * 12 + (+meta.prazo.slice(5, 7) - +hoje.slice(5, 7))) : null;
+  return {
+    ...meta, falta, fracao: Math.min(1, meta.guardado / meta.alvo),
+    atrasada: Boolean(meta.prazo && meta.prazo < hoje && falta > 0),
+    porMes: meses && falta && meta.prazo >= hoje ? Math.ceil(falta / meses) : null,
+  };
+}
+
+/* ---------- cartões ---------- */
+export function resumoDoCartao(conta, estado, hoje) {
+  const faturas = estado.faturas.filter((f) => f.contaId === conta.id).sort((a, b) => (a.vencimento < b.vencimento ? 1 : -1));
+  const fechamento = faturas.map((f) => f.fechamento).filter((d) => d && d <= hoje).sort().at(-1) ?? null;
+  const compras = estado.lancamentos.filter((l) => l.contaId === conta.id && !l.ignorada && l.natureza !== 'neutro' && l.moeda === 'BRL');
+  // Sem a data do último fechamento não há como estimar a fatura em aberto: melhor não mostrar do que inventar.
+  const emAberto = fechamento ? -soma(compras.filter((l) => l.data > fechamento && l.data <= hoje), (l) => l.valor) || 0 : null;
+  const proxima = faturas.filter((f) => f.vencimento >= hoje).at(-1) ?? null;
+  return {
+    conta, faturas, fechamento, emAberto, proxima, paga: Boolean(proxima && proxima.pago >= proxima.total),
+    vencimento: proxima?.vencimento ?? (conta.vencimento && conta.vencimento >= hoje ? conta.vencimento : null),
+    parcelamentos: parcelamentos(compras, hoje),
+  };
+}
+/** "Loja 2/10" → "Loja" */
+export const semParcela = (s) => s.replace(/\s*(parc(ela)?\.?\s*)?\d{1,2}\s*(\/|de)\s*\d{1,2}\s*$/i, '').trim() || s;
+function parcelamentos(compras, hoje) {
+  const grupos = new Map();
+  for (const l of compras) {
+    if (!(l.parcelas > 1) || l.valor >= 0 || l.data > hoje) continue;
+    const nome = semParcela(l.titulo);
+    const chave = [normalizar(nome), l.parcelas, l.dataCompra ?? ''].join('|');
+    const g = grupos.get(chave);
+    if (!g || l.parcela > g.parcela) grupos.set(chave, { nome, parcela: l.parcela, parcelas: l.parcelas, valor: -l.valor, data: l.data });
+  }
+  return [...grupos.values()].map((g) => ({ ...g, faltam: g.parcelas - g.parcela, restante: (g.parcelas - g.parcela) * g.valor, termina: somarMeses(mesDe(g.data), g.parcelas - g.parcela) }))
+    .filter((g) => g.faltam > 0 && g.termina >= mesDe(hoje)).sort((a, b) => b.restante - a.restante);
+}
+
+/* ---------- investimentos ---------- */
+const CLASSES = {
+  TREASURY: 'Tesouro Direto', CDB: 'Renda fixa bancária', LCI: 'Renda fixa bancária', LCA: 'Renda fixa bancária', LC: 'Renda fixa bancária',
+  CRI: 'Crédito privado', CRA: 'Crédito privado', DEBENTURES: 'Crédito privado', CORPORATE_DEBT: 'Crédito privado',
+  STOCK: 'Ações', REAL_ESTATE_FUND: 'Fundos imobiliários', ETF: 'ETFs e BDRs', BDR: 'ETFs e BDRs',
+  OPTION: 'Derivativos', DERIVATIVES: 'Derivativos', RETIREMENT: 'Previdência', STRUCTURED_NOTE: 'COE', CRIPTO: 'Cripto',
+};
+const POR_TIPO = { MUTUAL_FUND: 'Fundos', FIXED_INCOME: 'Renda fixa', EQUITY: 'Renda variável', ETF: 'ETFs e BDRs', COE: 'COE', SECURITY: 'Previdência' };
+export const classeDe = (i) => CLASSES[i.subtipo] ?? POR_TIPO[i.tipo] ?? 'Outros';
+export function alocacao(investimentos) {
+  const mapa = new Map();
+  const lista = investimentos.filter((i) => i.moeda === 'BRL');
+  const total = soma(lista, (i) => i.saldo);
+  for (const i of lista) mapa.set(classeDe(i), (mapa.get(classeDe(i)) ?? 0) + i.saldo);
+  return [...mapa].map(([classe, valor]) => ({ classe, valor, fracao: total ? valor / total : 0 })).sort((a, b) => b.valor - a.valor);
+}
+export function descreverTaxa(i) {
+  const n = (v) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  if (i.indexador && i.taxaFixa) return `${i.indexador} + ${n(i.taxaFixa)}%`;
+  if (i.indexador && i.taxa) return `${n(i.taxa)}% ${i.indexador}`;
+  if (i.taxaFixa) return `${n(i.taxaFixa)}% a.a.`;
+  return i.indexador ?? '';
+}
+export function resultadoInvestimentos(investimentos) {
+  const com = investimentos.filter((i) => i.moeda === 'BRL' && i.resultado != null);
+  return { valor: soma(com, (i) => i.resultado), posicoes: com.length, de: investimentos.length };
+}
+
+/* ---------- avisos ---------- */
+export const ESTADOS_COM_ERRO = {
+  LOGIN_ERROR: 'precisa ser autorizada de novo', WAITING_USER_INPUT: 'espera uma ação sua', WAITING_USER_ACTION: 'espera uma ação sua', OUTDATED: 'falhou na última atualização',
+};
+export function avisos(estado, hoje, dinheiro, dataCurta) {
+  const lista = [];
+  const add = (critico, texto, rota) => lista.push({ critico, texto, rota });
+  const quando = (d) => ((n) => (n === 0 ? 'hoje' : n === 1 ? 'amanhã' : `em ${n} dias`))(diasEntre(hoje, d));
+  for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'CREDIT')) {
+    const r = resumoDoCartao(c, estado, hoje);
+    if (r.proxima && !r.paga && diasEntre(hoje, r.proxima.vencimento) <= 7) add(true, `Fatura ${c.nome} de ${dinheiro(r.proxima.total)} vence ${quando(r.proxima.vencimento)}`, 'cartoes');
+  }
+  for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'BANK' && x.saldo < 0)) add(true, `${c.nome} está negativa em ${dinheiro(-c.saldo)}`, 'resumo');
+  for (const o of acompanharOrcamentos(estado, mesDe(hoje), hoje)) if (o.estourou) add(true, `${o.categoria.nome} passou ${dinheiro(-o.restante)} do limite do mês`, 'planejamento');
+  for (const x of estado.conexoes) {
+    const nome = x.instituicao ?? 'Conexão';
+    if (x.erro) add(true, `${nome}: ${x.erro}`, 'conexoes');
+    else if (ESTADOS_COM_ERRO[x.status]) add(true, `${nome} ${ESTADOS_COM_ERRO[x.status]}`, 'conexoes');
+    else if (x.atualizadoEm && diasEntre(x.atualizadoEm.slice(0, 10), hoje) > 3) add(true, `${nome} está sem dados novos há ${diasEntre(x.atualizadoEm.slice(0, 10), hoje)} dias`, 'conexoes');
+    if (x.consentimentoAte && diasEntre(hoje, x.consentimentoAte) <= 15) add(true, x.consentimentoAte < hoje ? `A autorização de ${nome} venceu` : `A autorização de ${nome} vence ${quando(x.consentimentoAte)}`, 'conexoes');
+  }
+  for (const i of estado.investimentos) if (i.vencimento && i.vencimento >= hoje && diasEntre(hoje, i.vencimento) <= 30) add(false, `${i.nome} vence ${quando(i.vencimento)}, em ${dataCurta(i.vencimento)}`, 'investimentos');
+  return lista;
+}
+
+/* ---------- exportação ---------- */
+/** CSV para Excel em português. Texto que começa como fórmula ganha apóstrofo, para a planilha não executá-lo. */
+export function paraCsv(lancamentos) {
+  const texto = (s) => `"${String(s ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
+  const linhas = lancamentos.map((l) => [l.data.split('-').reverse().join('/'), texto(l.titulo), texto(l.categoria.nome), texto(l.conta?.nome), (l.valor / 100).toFixed(2).replace('.', ','), l.moeda, l.ignorada ? 'sim' : 'não', texto(l.nota)].join(';'));
+  return '\ufeff' + ['Data;Descrição;Categoria;Conta;Valor;Moeda;Ignorado;Nota', ...linhas].join('\r\n');
+}
