@@ -126,7 +126,7 @@ function emFileiras(pedacos) {
 /** Linhas de texto, com tabulação nos vãos de coluna. */
 export const emLinhas = (pedacos) => emFileiras(pedacos).map((p) => { let s = '', fim = null; for (const x of p) { const vao = fim == null ? 0 : x.x - fim; s += (fim == null ? '' : vao > x.h * 1.2 ? '\t' : vao > x.h * 0.12 && !/\s$/.test(s) ? ' ' : '') + x.t; fim = x.x + x.l; } return s.trim(); });
 /** As mesmas linhas em células, com a posição de cada uma: é ela que diz a qual coluna do cabeçalho um valor pertence. */
-export const emCelulas = (pedacos) => emFileiras(pedacos).map((p) => { const r = []; for (const x of p) { const a = r.at(-1), vao = a ? x.x - a.fim : Infinity; if (vao <= x.h * 0.7) { a.t += (vao > x.h * 0.12 && !/\s$/.test(a.t) ? ' ' : '') + x.t; a.fim = x.x + x.l; } else r.push({ t: x.t, x: x.x, fim: x.x + x.l }); } return r.map((c) => ({ ...c, t: c.t.trim() })); });
+export const emCelulas = (pedacos) => emFileiras(pedacos).map((p) => { const r = []; for (const x of p) { const a = r.at(-1), vao = a ? x.x - a.fim : Infinity; if (vao <= x.h * 0.7) { a.t += (vao > x.h * 0.12 && !/\s$/.test(a.t) ? ' ' : '') + x.t; a.fim = x.x + x.l; } else r.push({ t: x.t, x: x.x, fim: x.x + x.l, y: x.y, h: x.h }); } return r.map((c) => ({ ...c, t: c.t.trim() })); });
 const COMECA = new RegExp(`^(?:\\S{1,3}\\s+)?${DATA}`, 'i'), SO_VALOR = new RegExp(`^(?:${VALOR.source})$`);
 /** Faturas costumam ter duas listas de compras lado a lado. Separa a página em duas, para uma não se misturar com a outra. */
 export function emColunas(pedacos) {
