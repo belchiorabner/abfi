@@ -338,7 +338,7 @@ function editarBem(x) {
 
 /* ---------- leitura de arquivos: escolher, conferir e só então gravar ---------- */
 const TIPOS_DE_ARQUIVO = '.pdf,.ofx,.csv,.txt,.xlsx,application/pdf,text/csv,text/plain,application/x-ofx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const camposDoArquivo = html`<label>Arquivo<input id="d-arquivo" name="arquivo" type="file" accept="${TIPOS_DE_ARQUIVO}"></label><label>Senha do PDF (se tiver)<input id="d-senha" name="senha" type="password" autocomplete="off"></label>`;
+const camposDoArquivo = (imagens) => html`<label>${imagens ? 'Arquivo ou prints' : 'Arquivo'}<input id="d-arquivo" name="arquivo" type="file" accept="${TIPOS_DE_ARQUIVO}${imagens && ',image/*'}" ${imagens && html`multiple`}></label><label>Senha do PDF (se tiver)<input id="d-senha" name="senha" type="password" autocomplete="off"></label>`;
 const NADA_SAI = html`<p class="suave pequeno">O arquivo é lido aqui mesmo: não sai ${aparelho ? 'do aparelho' : 'do seu navegador'} nem fica guardado. Antes de gravar, você confere tudo.</p>`;
 /** Uma linha da conferência: marcar, corrigir o valor e escolher a categoria ou a classe. */
 const linhaLida = (i, { nome, marcado, valor, opcoes: lista, rotulo, sub, porque }) => html`<li class="lida"><input type="checkbox" id="m-${i}" name="m-${i}" ${marcado && html`checked`} aria-label="Incluir ${nome}"><label class="nome" for="m-${i}">${nome}</label><input class="quanto" id="v-${i}" name="v-${i}" inputmode="decimal" autocomplete="off" value="${paraCampo(valor)}" aria-label="Valor de ${nome}">
@@ -352,9 +352,9 @@ const marcadas = (form, itens, estrito) => itens.map((x, i) => ({ x, i })).filte
 function pedirFatura(contaId) {
   const cartoes = e.contas.filter((c) => c.origem === 'manual' && c.tipo === 'CREDIT'), conectados = e.contas.some((c) => c.origem !== 'manual' && c.tipo === 'CREDIT' && c.ativa);
   abrir('Ler fatura', html`<p class="suave pequeno">Para cartões que não conectam. O app lê as compras, sugere a categoria de cada uma e lança depois que você conferir.${conectados && ' As compras dos cartões conectados já chegam sozinhas: para conferir a fatura deles, use Suporte.'}</p>
-    ${cartoes.length > 0 && html`<label>Cartão<select id="d-cartao" name="contaId">${opcoes([...cartoes.map((c) => [c.id, c.nome]), ['', 'Outro cartão']], contaId)}</select></label>`}<div id="d-qual" ${cartoes.length > 0 && html`hidden`}>${campoTexto('nome', 'Nome do cartão', '', 60)}</div>${camposDoArquivo}${NADA_SAI}`, async (d) => {
+    ${cartoes.length > 0 && html`<label>Cartão<select id="d-cartao" name="contaId">${opcoes([...cartoes.map((c) => [c.id, c.nome]), ['', 'Outro cartão']], contaId)}</select></label>`}<div id="d-qual" ${cartoes.length > 0 && html`hidden`}>${campoTexto('nome', 'Nome do cartão', '', 60)}</div>${camposDoArquivo(true)}<p class="suave pequeno">Sem o arquivo, escolha os prints da fatura no app do banco, todos de uma vez.</p>${NADA_SAI}<p class="suave pequeno" id="d-andamento" role="status"></p>`, async (d, form) => {
     if (!d.contaId && !d.nome.trim()) throw new Error('Dê um nome ao cartão.');
-    const lida = await lerFaturaDe(d.arquivo, { hoje, senha: d.senha }), mesmo = cartoes.find((c) => n.normalizar(c.nome) === n.normalizar(d.nome));
+    const andamento = (t) => { $('#d-andamento').textContent = t; }, lida = await lerFaturaDe(form.elements.arquivo.files, { hoje, senha: d.senha, andamento }).finally(() => andamento('')), mesmo = cartoes.find((c) => n.normalizar(c.nome) === n.normalizar(d.nome));
     setTimeout(() => conferirFatura({ contaId: d.contaId || mesmo?.id || null, nome: d.nome.trim(), lida }));
   }, { botao: 'Ler arquivo' });
   $('#d-cartao')?.addEventListener('change', (ev) => { $('#d-qual').hidden = Boolean(ev.target.value); });
@@ -365,8 +365,8 @@ function conferirFatura({ contaId, nome, lida }) {
   const onde = sugerir(lida.itens, e, contaId, null).map((x) => x.noutra).filter(Boolean), mesma = dele.find((f) => onde.filter((id) => id === f.id).length > lida.itens.length / 2), ultima = dele.map((f) => f.vencimento).sort().at(-1);
   const vencimento = lida.vencimento ?? mesma?.vencimento ?? (ultima ? n.somarMesesData(ultima, 1) : ''), atual = doMes(vencimento), regra = n.lerRegras(e.regras);
   const itens = sugerir(lida.itens, e, contaId, atual?.id ?? null).sort((a, b) => (a.dataCompra < b.dataCompra ? 1 : a.dataCompra > b.dataCompra ? -1 : 0)), lojas = itens.map((x) => n.loja(x, { n: x.parcela ?? 0, de: x.parcelas ?? 0 }));
-  const outra = jaConectado(itens, e), porque = (x) => (x.pagamento ? 'pagamento de fatura, não é compra' : outra?.quais.has(x) ? `já está em ${outra.conta.nome}` : x.noutra ? `já está na fatura de ${mesLongo(dele.find((f) => f.id === x.noutra)?.vencimento ?? x.dataCompra)}` : x.futura ? 'parece ser da próxima fatura' : x.valor > 0 && 'estorno ou crédito');
-  abrir(`Conferir fatura, ${cartao}`, html`<p class="suave pequeno">Li ${itens.length} ${itens.length === 1 ? 'lançamento' : 'lançamentos'}. Nada foi gravado ainda.${!lida.vencimento && ' O arquivo não diz o vencimento: confira a data.'}</p>${outra && html`<p class="alerta pequeno">Parece a fatura de ${outra.conta.nome}, que já está conectado. ${outra.quais.size} destas compras já estão no app e, se você lançar de novo, contam em dobro. Para comparar, use Suporte.</p>`}
+  const outra = jaConectado(itens, e), porque = (x) => (x.pagamento ? 'pagamento de fatura, não é compra' : outra?.quais.has(x) ? `já está em ${outra.conta.nome}` : x.noutra ? `já está na fatura de ${mesLongo(dele.find((f) => f.id === x.noutra)?.vencimento ?? x.dataCompra)}` : x.futura ? 'parece ser da próxima fatura' : x.semData ? 'o dia não aparece no print: este é aproximado' : x.valor > 0 && 'estorno ou crédito');
+  abrir(`Conferir fatura, ${cartao}`, html`<p class="suave pequeno">Li ${itens.length} ${itens.length === 1 ? 'lançamento' : 'lançamentos'}. Nada foi gravado ainda.${lida.formato === 'imagem' ? ` O texto veio de uma imagem: confira os valores.${lida.vencimento ? '' : ' O vencimento não aparece nela: confira a data.'} Se a fatura ainda está aberta, leia de novo quando ela fechar.` : !lida.vencimento && ' O arquivo não diz o vencimento: confira a data.'}</p>${outra && html`<p class="alerta pequeno">Parece a fatura de ${outra.conta.nome}, que já está conectado. ${outra.quais.size} destas compras já estão no app e, se você lançar de novo, contam em dobro. Para comparar, use Suporte.</p>`}
     <div class="par">${campoValor('total', 'Total da fatura', lida.total ? paraCampo(lida.total) : '')}<label>Vencimento<input id="d-vencimento" type="date" name="vencimento" value="${vencimento}"></label></div>
     <label class="marcar"><input type="checkbox" id="d-paga" name="paga" ${atual && atual.pago >= atual.total && html`checked`}> Já está paga</label>
     <div class="soma" id="d-soma" role="status"></div><label class="marcar" id="d-falta" hidden><input type="checkbox" name="diferenca" checked> <span></span></label>
@@ -398,7 +398,7 @@ function conferirFatura({ contaId, nome, lida }) {
 }
 
 const pedirInvestimentos = () => abrir('Ler documento', html`<p class="suave pequeno">Para investimentos em bancos e corretoras que não conectam. Use o arquivo com a posição da carteira, em PDF, Excel ou CSV. O app reconhece cada investimento e a classe dele.</p>
-    <p class="suave pequeno">Tem mais de uma corretora? A Área do Investidor da B3 junta todas em um arquivo só: abra Extratos, depois Posição, e baixe em Excel.</p>${camposDoArquivo}${campoTexto('instituicao', 'Onde está (se o arquivo não disser)', '', 60)}${NADA_SAI}`, async (d) => {
+    <p class="suave pequeno">Tem mais de uma corretora? A Área do Investidor da B3 junta todas em um arquivo só: abra Extratos, depois Posição, e baixe em Excel.</p>${camposDoArquivo(false)}${campoTexto('instituicao', 'Onde está (se o arquivo não disser)', '', 60)}${NADA_SAI}`, async (d) => {
   const lido = await lerInvestimentos(d.arquivo, { hoje, senha: d.senha });
   setTimeout(() => conferirInvestimentos(lido, d.instituicao.trim() || lido.instituicao));
 }, { botao: 'Ler arquivo' });

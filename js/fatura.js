@@ -1,6 +1,7 @@
 // Lê a fatura de um cartão que não conecta e prepara as compras para você conferir. Nada é gravado aqui.
 import { palpite } from './categorias.js';
 import { abrirArquivo, lancamentosDe, vencimentoDe } from './documento.js';
+import { ehImagem, lerImagens } from './imagem.js';
 import { diasEntre, dizEstorno, lerRegras, lerValor, loja, normalizar, parcelaDe, soma, somarDias, somarMesesData } from './nucleo.js';
 
 const PAGAMENTO = /\b(pagamento|pagto|pgto)s?\b|^credito por pagamento/, DINHEIRO = /(?<![\d.,])(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?![\d%])/g;
@@ -10,7 +11,8 @@ const PROXIMAS = /\b(proximas? faturas?|lancamentos futuros|(parcelas|compras) f
 
 /** Todos os valores que o arquivo chama de total, do nome mais certo ao mais vago. */
 export function totaisDe(linhas) {
-  const achados = [], valoresDe = (s) => [...s.matchAll(DINHEIRO)].map((m) => lerValor(m[0])).filter(Boolean);
+  const achados = [], valoresDe = (s) => [...s.matchAll(DINHEIRO)].map((m) => lerValor(m[0])).filter(Boolean), vezes = new Map();
+  for (const l of linhas) for (const v of valoresDe(l)) vezes.set(v, (vezes.get(v) ?? 0) + 1);
   for (const [i, linha] of linhas.entries()) {
     const celulas = linha.split('\t');
     for (const [k, c] of celulas.entries()) {
@@ -18,9 +20,13 @@ export function totaisDe(linhas) {
       // O valor está na mesma célula, na seguinte ou logo abaixo, na mesma coluna.
       const abaixo = linhas[i + 1]?.split('\t') ?? [], v = valoresDe(c)[0] ?? (celulas[k + 1] && !/[a-z]{3}/i.test(celulas[k + 1]) ? valoresDe(celulas[k + 1])[0] : undefined) ?? (abaixo.length === celulas.length ? valoresDe(abaixo[k])[0] : valoresDe(linhas[i + 1] ?? '')[0]);
       if (v) achados.push({ v, grau });
+      // Dois quadros lado a lado, com alturas um pouco diferentes: "Limite", "Total da fatura", o valor de um e o do outro.
+      const primeiro = (s) => (/^(r\$ ?)?\d[\d.]*,\d{2}(\t|$)/i.test(s ?? '') ? valoresDe(s)[0] : null);
+      if (v && !valoresDe(linha).length && primeiro(linhas[i + 1]) === v) { const w = primeiro(linhas[i + 2]); if (w) achados.push({ v: w, grau }); }
     }
   }
-  return [...new Set(achados.sort((a, b) => a.grau - b.grau).map((x) => x.v))];
+  // Com o mesmo nome, vale o que a fatura mais repete: o total aparece em quase toda página.
+  return [...new Set(achados.sort((a, b) => a.grau - b.grau || vezes.get(b.v) - vezes.get(a.v)).map((x) => x.v))];
 }
 
 /** Cada parcela conta no mês dela. A fatura traz a data da compra; alguns bancos já trazem a da parcela. */
@@ -31,8 +37,8 @@ export function dataNaFatura(x, vencimento) {
 }
 
 /** Interpreta os lançamentos lidos: o que é compra, estorno ou pagamento, e qual das colunas de valor vale. */
-export function interpretar({ itens, formato, linhas }, hoje) {
-  const totais = totaisDe(linhas), vencimento = vencimentoDe(linhas, hoje), solto = formato === 'pdf' || formato === 'texto', emDolar = linhas.some((l) => /us\$|\bdolar\b/i.test(normalizar(l)));
+export function interpretar({ itens, formato, linhas, ...tela }, hoje) {
+  const totais = [...new Set([...(tela.totais ?? []), ...totaisDe(linhas)])], vencimento = tela.vencimento ?? vencimentoDe(linhas, hoje), solto = ['pdf', 'texto', 'imagem'].includes(formato), emDolar = linhas.some((l) => /us\$|\bdolar\b/i.test(normalizar(l)));
   // Algumas faturas listam também o que só vem nas próximas, depois de um título que diz isso.
   let depois = false; const adiante = solto ? linhas.map((l) => { const t = normalizar(l); depois = PROXIMAS.test(t) || (depois && !/^(lancamentos|compras|transacoes|detalhamento)\b/.test(t)); return depois; }) : [];
   // Com mais de um valor na linha (dólar e real, compra e parcela), vale a coluna que fecha com o total da fatura.
@@ -43,7 +49,7 @@ export function interpretar({ itens, formato, linhas }, hoje) {
     const contam = lidos.filter((l) => !l.paga), mais = contam.filter((l) => l.v > 0).length, compra = mais * 2 >= contam.length ? 1 : -1;
     return lidos.map(({ x, v, marcado, paga }) => {
       const credito = v * compra < 0 || (solto && !marcado && (paga || dizEstorno(x.descricao)));
-      return { descricao: x.descricao.slice(0, 200), dataCompra: x.data, valor: credito ? Math.abs(v) : -Math.abs(v), parcela: x.parcela ?? null, parcelas: x.parcelas ?? null, pagamento: paga && credito, futura: Boolean(adiante[x.linha]) };
+      return { descricao: x.descricao.slice(0, 200), dataCompra: x.data, valor: credito ? Math.abs(v) : -Math.abs(v), parcela: x.parcela ?? null, parcelas: x.parcelas ?? null, pagamento: paga && credito, futura: Boolean(adiante[x.linha]), semData: Boolean(x.semData) };
     });
   };
   const somaDe = (l) => -soma(l.filter((x) => !x.pagamento), (x) => x.valor), ordem = emDolar ? ['maior', 'ultima', 'primeira'] : ['ultima', 'maior', 'primeira'];
@@ -54,7 +60,16 @@ export function interpretar({ itens, formato, linhas }, hoje) {
   const l = montar(ordem[0]), total = totais[0] ?? null, sobra = total != null && somaDe(l) > total;
   return { itens: l.map((x) => ({ ...x, futura: sobra && x.futura })), vencimento, total, formato };
 }
-export async function lerFaturaDe(arquivo, { hoje, senha }) {
+/** Um arquivo do banco, ou os prints da fatura, todos de uma vez. */
+export async function lerFaturaDe(arquivos, { hoje, senha, andamento }) {
+  const lista = arquivos instanceof Blob ? [arquivos] : [...(arquivos ?? [])], fotos = []; if (!lista.length) throw new Error('Escolha o arquivo, ou os prints da fatura.');
+  for (const a of lista) if (ehImagem(new Uint8Array(await a.slice(0, 16).arrayBuffer()))) fotos.push(a);
+  if (fotos.length && fotos.length === lista.length) {
+    const fecha = (lido) => { const r = interpretar(lido, hoje); return r.total == null || -soma(r.itens.filter((x) => !x.pagamento && !x.futura), (x) => x.valor) === r.total; };
+    return interpretar(await lerImagens(fotos, { hoje, andamento, fecha }), hoje);
+  }
+  if (lista.length > 1) throw new Error('Escolha um arquivo só. Mais de um de uma vez, apenas se forem prints da mesma fatura.');
+  const [arquivo] = lista;
   return interpretar(lancamentosDe(await abrirArquivo(arquivo, senha), { cartao: true, hoje }), hoje);
 }
 
