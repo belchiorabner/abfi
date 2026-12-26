@@ -7,6 +7,7 @@ import { casa, classificar, cotejar, lerInvestimentos, lerPosicoes } from '../pu
 import { palpite } from '../public/js/categorias.js';
 import { emColunas, emLinhas, lerDocumento } from '../public/js/documento.js';
 import { dataNaFatura, depoisDoVencimento, interpretar, jaConectado, lerFaturaDe, sugerir, totaisDe } from '../public/js/fatura.js';
+import { acertar, diaDaTela, ehImagem, emPedacos, juntarTelas, lerTela } from '../public/js/imagem.js';
 import { criarApi } from '../public/js/motor/api.js';
 import { criarBanco, iniciar } from '../public/js/motor/banco.js';
 import { abrirMotor } from '../public/js/motor/sqlite.js';
@@ -136,6 +137,44 @@ test('investimentos: cabeçalho em três alturas, colunas grudadas, código com 
   ({ f } = pagina());
   assert.deepEqual(ver(lerPosicoes([f(10, ['Renda Fixa', 13, 90]), f(40, ['Valor', 300, 320]), f(5, ['Data', 13, 40], ['Descrição', 75, 119]), f(5, ['(R$)', 300, 315]), f(16, ['10/11/2026', 13, 60], ['APLICAÇÃO CDB', 75, 140], ['R$ 53,00', 300, 340])], HOJE)), []);
   assert.equal(classificar('DEB EXEMPLO', 'DEBE11'), 'DEBENTURES'); assert.equal(classificar('KNXX11 FII DE CRI', 'KNXX11'), 'REAL_ESTATE_FUND');
+});
+test('fatura: arquivo com bloco vazio na frente, total ao lado do limite e linha do boleto', async () => {
+  const csv = 'Data;Descrição;Valor\n01/12/2026;Mercado;10,00\n', zeros = (n, t) => new File([new Uint8Array(n), t], 'f.pdf');
+  assert.deepEqual(compras(await lerFaturaDe(zeros(5000, csv), { hoje: HOJE })).map((x) => [x[1], x[2]]), [['Mercado', -1000]]);
+  await assert.rejects(lerFaturaDe(zeros(5000, ''), { hoje: HOJE }), /veio vazio/); await assert.rejects(lerFaturaDe([], { hoje: HOJE }), /Escolha o arquivo/);
+  await assert.rejects(lerFaturaDe([zeros(0, csv), zeros(0, csv)], { hoje: HOJE }), /um arquivo só/);
+  const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), 'x'.repeat(50)], 'p.png');
+  await assert.rejects(lerDocumento(png, { cartao: true, hoje: HOJE }), /Isto é uma imagem/); await assert.rejects(lerInvestimentos(png, { hoje: HOJE }), /Isto é uma imagem/);
+  const r = await deTexto(['Limite de crédito total', 'Total da sua fatura', 'R$ 9.000,00', 'R$ 330,00\tData de Vencimento', 'Este é o valor\t08/12/2026', 'Fatura atual\tR$ 330,00', '20 de ago. 2026\tLJ *FAROL (Parcela 04 de 09)\t-\tR$ 80,00', '11 de nov. 2026\tVOO *44120AB (Parcela 01 de 03)\t-\tR$ 250,00', 'Total CARTÃO 1111****2222\tR$ 330,00', '27/11/2026\t11122233344 OUTROS N 27/11/2026 00998877665\tR$ 330,00']);
+  assert.deepEqual([r.vencimento, r.total, compras(r).map((x) => [x[0], x[2], x[3]])], ['2026-12-08', 33000, [['2026-08-20', -8000, '4/9'], ['2026-11-11', -25000, '1/3']]]);
+  // Mesmo sem a soma fechar, o total é o valor que a fatura repete, e não o limite.
+  assert.equal(totaisDe(['Limite de crédito total', 'Total da sua fatura', 'R$ 9.000,00', 'R$ 330,00\tData de Vencimento', 'Fatura atual\tR$ 330,00'])[0], 33000);
+});
+
+test('fatura em prints: datas, nome abaixo ou ao lado do valor, parcelas, total e prints que se repetem', () => {
+  const HJ = '2026-12-26', tela = (...ls) => { let y = 0; return ls.map(([dy, ...cs]) => { y -= dy; return cs.map(([t, x]) => ({ t, x, fim: x + t.length * 14, y, h: 38 })); }); };
+  assert.deepEqual(['Sexta, 13 de mar', 'Quarta, 20 de ago', 'Quarta-feira, 20 de agosto', 'Quinta, 1 de out', '18 DEZ', 'Ontem', 'Hoje', 'Resumo', '09:41'].map((t) => diaDaTela(t, HJ)), ['2026-03-13', '2025-08-20', '2025-08-20', '2026-10-01', '2026-12-18', '2026-12-25', HJ, null, null]);
+  assert.deepEqual(['RS 7.40', '-R5 2.345.67', 'Quinta, | de out', 'Vencimento O8 JAN', 'CARROS 10', 'R$ 2.345,67'].map(acertar), ['R$ 7,40', '-R$ 2.345,67', 'Quinta, 1 de out', 'Vencimento 08 JAN', 'CARROS 10', 'R$ 2.345,67']);
+  const um = lerTela(tela([100, ['09:41', 146], ['49', 1112]], [350, ['Janeiro', 128], ['Aberta', 300]], [90, ['R$ 978,50', 130]], [140, ['Dia de vencimento', 99], ['10/01', 1124]], [110, ['Melhor dia de compra', 99], ['03/01', 1116]], [180, ['Despesas da fatura', 76]],
+    [150, ['Sexta, 18 de dez', 74]], [170, ['Outros', 290]], [57, ['ão', 75], ['-R$ 7,50', 290]], [57, ['ASSINATURA LUME', 290]], [150, ['Compras', 290]], [57, ['-R$ 89,90', 290]], [57, ['&P', 75], ['MERCADO SOL', 290], ['—', 560], ['RECIFE', 628]], [44, ['BRA', 290]],
+    [150, ['Quinta, | de out', 73]], [170, ['Outros', 290]], [57, ['+R$ 990,00', 290]], [57, ['PAGAMENTO RECEBIDO', 290]], [150, ['Sábado, 12 de set', 74]], [170, ['Viagem', 290]], [57, ['-R$ 700,00', 290]]), HJ);
+  assert.deepEqual([um.totais, um.vencimento, um.itens.map((x) => [x.data, x.descricao, x.valor, x.fraca])], [[97850], '2027-01-10', [['2026-12-18', 'ASSINATURA LUME', -750, false], ['2026-12-18', 'MERCADO SOL RECIFE BRA', -8990, false], ['2026-10-01', 'PAGAMENTO RECEBIDO', 99000, false], ['2026-09-12', 'Viagem', -70000, true]]]);
+  // O segundo print repete o fim do primeiro, e o primeiro item dele está sem o dia. O nome que o primeiro cortou vem do segundo.
+  const dois = lerTela(tela([400, ['Outros', 290]], [57, ['+R$ 990,00', 290]], [57, ['PAGAMENTO RECEBIDO', 290]], [150, ['Sábado, 12 de set', 74]], [170, ['Viagem', 290]], [57, ['-R$ 700,00', 290]], [57, ['VOO 44120AB CURITIBA', 290]], [57, ['Parcela 2 de 5', 290]], [150, ['Quarta, 20 de ago', 74]], [170, ['Compras', 290]], [57, ['-R$ 181,10', 290]], [57, ['LJ FAROL', 290]], [57, ['Parcela 17 de 18', 290]]), HJ);
+  const itens = juntarTelas([um, dois]), r = interpretar({ itens, formato: 'imagem', linhas: [], totais: um.totais, vencimento: um.vencimento }, HJ);
+  assert.deepEqual(compras(r), [['2026-12-18', 'ASSINATURA LUME', -750, '', ''], ['2026-12-18', 'MERCADO SOL RECIFE BRA', -8990, '', ''], ['2026-10-01', 'PAGAMENTO RECEBIDO', 99000, '', 'pago'], ['2026-09-12', 'VOO 44120AB CURITIBA', -70000, '2/5', ''], ['2025-08-20', 'LJ FAROL', -18110, '17/18', '']]);
+  assert.deepEqual([r.total, r.vencimento, r.itens.some((x) => x.semData)], [97850, '2027-01-10', false]);
+  // Só o segundo print: o dia que não aparece é aproximado, e o app avisa. Compras iguais no mesmo print são duas.
+  assert.deepEqual(juntarTelas([lerTela(tela([400, ['-R$ 5,00', 290]], [57, ['CAFE SERRA', 290]], [150, ['Sábado, 12 de set', 74]], [170, ['-R$ 5,00', 290]], [57, ['CAFE SERRA', 290]], [150, ['-R$ 5,00', 290]], [57, ['CAFE SERRA', 290]]), HJ)]).map((x) => [x.data, x.valor, Boolean(x.semData)]), [['2026-09-12', -500, true], ['2026-09-12', -500, false], ['2026-09-12', -500, false]]);
+  // Outro desenho: loja à esquerda e valor à direita, com a categoria embaixo.
+  const claro = lerTela(tela([100, ['Fatura atual', 64]], [60, ['R$ 345,60', 65]], [50, ['Vencimento O8 JAN', 62]], [140, ['18 DEZ', 62]], [120, ['Padaria Aurora', 64], ['R$ 25,60', 1000]], [59, ['Restaurante', 64]], [127, ['Posto Ipê', 64], ['R$150,00', 1000]], [59, ['Transporte', 64]], [140, ['Ontem', 62]], [120, ['Livraria Cais', 64], ['R$ 200,00', 1000]], [59, ['Parcela 2/4', 64]], [127, ['Estorno de Livraria Cais', 64], ['-R$ 30,00', 1000]]), HJ);
+  assert.deepEqual([claro.totais, claro.vencimento, claro.itens.map((x) => [x.data, x.descricao, x.valor, x.parcela])], [[34560], '2027-01-08', [['2026-12-18', 'Padaria Aurora', 2560, null], ['2026-12-18', 'Posto Ipê', 15000, null], ['2026-12-25', 'Livraria Cais', 20000, 2], ['2026-12-25', 'Estorno de Livraria Cais', -3000, null]]]);
+  // Limite, saldo e valor mínimo não são compras; dólar ao lado do valor em real também não.
+  assert.deepEqual(lerTela(tela([100, ['Limite disponível', 64]], [57, ['R$ 9.000,00', 64]], [140, ['18 DEZ', 62]], [120, ['LOJA NORTE', 64], ['R$ 55,00', 1000]], [57, ['US$ 10,00', 64]]), HJ).itens.map((x) => [x.descricao, x.valor]), [['LOJA NORTE', 5500]]);
+  // Palavra duvidosa sai, menos número. E o tipo do arquivo é pelo conteúdo.
+  const palavra = (text, confidence, x) => ({ text, confidence, bbox: { x0: x, x1: x + 40, y0: 0, y1: 28 } }), linha = { confidence: 90, bbox: { y0: 0, y1: 28 }, baseline: { y0: 28, y1: 28 }, words: [palavra('&€', 12, 0), palavra('R$', 80, 50), palavra('7,50', 30, 100)] };
+  assert.deepEqual(emPedacos([{ paragraphs: [{ lines: [linha] }] }]).map((p) => p.str), ['R$', '7,50']); assert.deepEqual(emPedacos(null), []);
+  assert.deepEqual([[0xff, 0xd8, 0xff, 0xe0], [...'RIFF0000WEBP'].map((c) => c.charCodeAt(0)), [0, 0, 0, 24, ...[...'ftypheic'].map((c) => c.charCodeAt(0))], [0x25, 0x50, 0x44, 0x46], []].map((b) => ehImagem(new Uint8Array(b))), [true, true, true, false, false]);
 });
 test('investimentos: atualiza o que já existe, não repete o que vem do banco e mostra o que saiu', () => {
   const inv = (id, nome, instituicao, saldo, origem = 'manual', mais = {}) => ({ id, nome, instituicao, saldo, origem, vencimento: null, ...mais }), lida = (nome, instituicao, saldo, mais = {}) => ({ nome, instituicao, saldo, vencimento: null, ...mais });

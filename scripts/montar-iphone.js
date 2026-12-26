@@ -18,8 +18,8 @@ writeFileSync(join(destino, '.nojekyll'), '');
 
 const arquivos = readdirSync(destino, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(destino.length + 1).replaceAll('\\', '/'))
   .filter((f) => !/^(sw\.js|\.nojekyll)$|LICENSE/.test(f)).sort();
-const versao = createHash('sha256');
-for (const f of arquivos) versao.update(f).update(readFileSync(join(destino, f)));
+// O leitor de imagens pesa 5 MB e nem todo mundo usa: fica fora da instalação e é guardado na primeira leitura.
+const leitor = arquivos.filter((f) => f.startsWith('ocr/')), base = arquivos.filter((f) => !leitor.includes(f)), marcaDe = (lista) => { const h = createHash('sha256'); for (const f of lista) h.update(f).update(readFileSync(join(destino, f))); return h.digest('hex').slice(0, 12); };
 writeFileSync(join(destino, 'sw.js'), readFileSync(join(raiz, 'scripts', 'sw-iphone.js'), 'utf8')
-  .replace('__VERSAO__', versao.digest('hex').slice(0, 12)).replace('__ARQUIVOS__', JSON.stringify(['./', ...arquivos.filter((f) => f !== 'index.html')])));
+  .replace('__VERSAO__', marcaDe(base)).replace('__LEITOR__', marcaDe(leitor)).replace('__ARQUIVOS__', JSON.stringify(['./', ...base.filter((f) => f !== 'index.html')])));
 console.log(`Pronto: ${arquivos.length} arquivos em iphone/`);

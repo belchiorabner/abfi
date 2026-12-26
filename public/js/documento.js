@@ -4,21 +4,23 @@ import { dataDoExcel, lerPlanilha } from './planilha.js';
 import { repetidos } from './suporte.js';
 
 const erro = (m) => { throw new Error(m); };
-const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const DATA = String.raw`(?<![\d/.,-])(?:(\d{2})([/.-])(\d{2})(?:\2(20\d{2}|\d{2}))?|(\d{1,2})[ /]?(?:de )?(${MESES.join('|')})(?:[a-zç]{2,6})?\.?(?:[ /](?:de )?(20\d{2}))?)(?![\d/,]|\.\d)`;
+export const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+export const DATA = String.raw`(?<![\d/.,-])(?:(\d{2})([/.-])(\d{2})(?:\2(20\d{2}|\d{2}))?|(\d{1,2})[ /]?(?:de )?(${MESES.join('|')})(?:[a-zç]{2,6})?\.?(?:[ /](?:de )?(20\d{2}))?)(?![\d/,]|\.\d)`;
 const VALOR = /(?<![\d.,])([+\-−–]\s?)?(?:R\$\s?)?([+\-−–]\s?)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?![\d%]|\s%)(?:\s?([+\-−–]|(?:CR|DB|C|D)(?![A-Za-zÀ-ú])))?/g;
 const temValor = (t) => t.search(VALOR) >= 0; // `search` não guarda posição, ao contrário de `test`
 // Linhas que somam ou resumem, e não são lançamentos.
-const RESUMO = /^(r\$ )?(saldo|s a l d o|sdo|total|subtotal|sub total|vencimento|limite|valor (total|da fatura|minimo|do documento)|pagamento minimo|fatura anterior|periodo|emissao|postagem|melhor dia|fechamento|previsao)\b/;
+const RESUMO = /^(r\$ )?(saldo|s a l d o|sdo|total|subtotal|sub total|vencimento|limite|valor (total|da fatura|minimo|do documento)|pagamento minimo|fatura (anterior|atual)|despesas do mes|valor antecipado|periodo|emissao|postagem|melhor dia|fechamento|previsao)\b/;
 const PAGAMENTO = /\b(pagamento|pagto|pgto)\b/;
+// O boleto no fim da fatura tem uma linha com data e valor: número do documento, espécie, aceite, processamento, nosso número.
+const BOLETO = /^\d{8,}\b.*\b\d{8,}$|\b(DM|DS|RC|DV|FAT|BDP|OUTROS?)\s+(N|S|N[ÃA]O|SIM)\s+\d{2}\/\d{2}\/\d{4}/i;
 
 /** Dia e mês sem ano: usa o mais recente que não passe da data de referência do documento. */
-function completar(dia, mes, ano, referencia) {
+export function completar(dia, mes, ano, referencia) {
   if (ano) { const d = `${ano.length === 2 ? `20${ano}` : ano}-${mes}-${dia}`; return dataValida(d) ? d : null; }
   for (let a = +referencia.slice(0, 4) + 1, i = 0; i < 5; a--, i++) { const d = `${a}-${mes}-${dia}`; if (dataValida(d) && d <= somarDias(referencia, 5)) return d; }
   return null;
 }
-const partes = (m) => (m[1] ? [m[1], m[3], m[4]] : [m[5].padStart(2, '0'), String(MESES.indexOf(m[6].toLowerCase()) + 1).padStart(2, '0'), m[7]]);
+export const partes = (m) => (m[1] ? [m[1], m[3], m[4]] : [m[5].padStart(2, '0'), String(MESES.indexOf(m[6].toLowerCase()) + 1).padStart(2, '0'), m[7]]);
 /** O vencimento escrito no documento e a data completa mais recente. */
 function datasDe(linhas, hoje) {
   const limite = somarDias(hoje, 45), completas = [];
@@ -36,7 +38,7 @@ function montar(data, texto) {
   if (!valores.length) return null;
   let descricao = limpar(texto.slice(0, valores[0].i));
   if (!/[a-zà-ú]{2}/i.test(descricao)) descricao = limpar(texto.slice(valores[0].fim, valores[1]?.i));
-  if (!/[a-zà-ú]{2}/i.test(descricao) || RESUMO.test(normalizar(descricao))) return null;
+  if (!/[a-zà-ú]{2}/i.test(descricao) || RESUMO.test(normalizar(descricao)) || BOLETO.test(descricao)) return null;
   const p = descricao.match(/(?<![\d/])(\d{1,2})\s?(?:\/|de)\s?(\d{1,2})(?![\d/])(?!.*\d{1,2}\s?\/\s?\d{1,2})/i), parcelado = p && +p[1] >= 1 && +p[2] > 1 && +p[1] <= +p[2];
   return { data, descricao, valor: valores[0].v * valores[0].sinal, marcado: valores[0].marcado, outros: valores.slice(1).map((x) => x.v), valores: valores.map((x) => ({ v: x.v * x.sinal, marcado: x.marcado })), parcela: parcelado ? +p[1] : null, parcelas: parcelado ? +p[2] : null };
 }
@@ -158,7 +160,9 @@ async function lerPdf(bytes, senha) {
 export async function abrirArquivo(arquivo, senha) {
   if (!arquivo?.size) erro('Escolha o arquivo.');
   if (arquivo.size > 20e6) erro('O arquivo é grande demais. O limite é 20 MB.');
-  const bytes = new Uint8Array(await arquivo.arrayBuffer()), inicio = String.fromCharCode(...bytes.slice(0, 1024));
+  // Há app de banco que grava um bloco vazio antes da fatura: o arquivo de verdade começa no primeiro byte que não é zero.
+  const inteiro = new Uint8Array(await arquivo.arrayBuffer()), comeco = inteiro.findIndex((b) => b !== 0); if (comeco < 0) erro('O arquivo veio vazio. Baixe de novo no site ou no app do banco.');
+  const bytes = comeco ? inteiro.slice(comeco) : inteiro, inicio = String.fromCharCode(...bytes.slice(0, 1024));
   if (inicio.includes('%PDF-')) {
     const lido = await lerPdf(bytes, senha);
     if (lido.linhas.join('').length < 40) erro('Este PDF é uma imagem, sem texto para ler. Baixe o arquivo no site ou no app do banco.');
@@ -166,6 +170,7 @@ export async function abrirArquivo(arquivo, senha) {
   }
   if (inicio.startsWith('PK')) return { formato: 'planilha', abas: await lerPlanilha(bytes) };
   if (inicio.startsWith('\xd0\xcf\x11\xe0')) erro('Esta planilha está no formato antigo do Excel (.xls), ou tem senha. Baixe em PDF, OFX ou CSV, ou salve como .xlsx.');
+  if (/^(\x89PNG|\xff\xd8\xff|RIFF....WEBP|....ftyp(hei|hev|mif|msf|avi))/s.test(inicio)) erro('Isto é uma imagem, e aqui o app lê PDF, OFX, CSV ou Excel. Prints só são lidos em Cartões, em "Ler fatura".');
   let texto; try { texto = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { texto = new TextDecoder('windows-1252').decode(bytes); }
   return { formato: /<OFX>|OFXHEADER/i.test(texto) ? 'ofx' : 'texto', texto };
 }

@@ -35,7 +35,7 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 - **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
 - **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento, também nas categorias: o app procura na conta um Pix, boleto ou débito de cartão de mesmo valor e o marca como "Fatura de cartão não conectado". Um valor redondo, ou uma compra em loja, só conta como pagamento se você mudar a categoria dele.
-- **Ler fatura**, em Cartões, lança as compras de um cartão que não conecta a partir do arquivo dela (PDF, Excel, CSV ou OFX). O app sugere a categoria de cada uma e compara a soma com o total, e nada é gravado antes de você conferir. As compras contam nas categorias no mês de cada uma, e o pagamento dessa fatura deixa de contar ali. Ler de novo a mesma fatura troca as compras, sem repetir.
+- **Ler fatura**, em Cartões, lança as compras de um cartão que não conecta a partir do arquivo dela (PDF, Excel, CSV ou OFX) ou de prints do app do banco, escolhidos todos de uma vez. O texto dos prints é reconhecido no próprio aparelho, com um leitor de 5 MB baixado só na primeira vez, e pode ter erro: prefira o arquivo. O app sugere a categoria de cada uma e compara a soma com o total, e nada é gravado antes de você conferir. As compras contam nas categorias no mês de cada uma, e o pagamento dessa fatura deixa de contar ali. Ler de novo a mesma fatura troca as compras, sem repetir.
 - **O que tem data futura é "previsto"** e fica fora das somas, no Resumo, no Extrato e na planilha.
 - **O valor igual não basta para um pagamento de fatura ser reconhecido.** O texto, a categoria do banco ou a própria fatura precisa indicar. Na dúvida, o app pergunta na Conferência.
 - **Lançamento que some do banco** sai das telas, mas fica guardado por 60 dias, com as suas edições, caso volte. Se o banco mandar uma lista incompleta, nada sai.
@@ -88,6 +88,8 @@ O próximo acesso pede uma senha nova, e os dados continuam lá.
 | `public/js/nucleo.js` | todas as regras de cálculo, em funções puras |
 | `public/js/suporte.js` | explicações, conferência automática e perguntas da aba Suporte |
 | `public/js/documento.js` | leitura de PDF, OFX e CSV e comparação com os lançamentos |
+| `public/js/fatura.js`, `imagem.js` | leitura da fatura, em arquivo ou em prints |
+| `public/ocr/` | Tesseract.js 7.0.0 (Apache 2.0), com o modelo de português `4.0.0_best_int`. Fica fora da instalação no iPhone e é guardado na primeira leitura de imagem |
 | `public/pdf/` | PDF.js 5.5.207 (Mozilla, Apache 2.0). As versões de 5.6.83 até antes da 6.2.108 têm falha grave, e as 6.x pedem Safari 18 |
 | `public/js/categorias.js` | categorias do app e correspondência com as da Pluggy |
 | `public/js/app.js` | telas e formulários |
