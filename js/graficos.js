@@ -25,10 +25,13 @@ function leitura(alvo, posicoes, texto, marcar) {
   svg.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); mostrar(Math.max(0, Math.min(posicoes.length - 1, atual + d))); } });
 }
 
+// Espaço à direita para o maior rótulo do eixo: "1,5 mil" cortado viraria "1,5 mi".
+const margem = (marcas) => 12 + 6.6 * Math.max(5, ...marcas.map((m) => dinheiroCurto(m).length));
+
 export function linha(alvo, pontos, nome, altura = 180) {
   montar(alvo, (w) => {
     const t = pontos.map((p) => Date.parse(p.data)), esc = escala(Math.min(...pontos.map((p) => p.valor)), Math.max(...pontos.map((p) => p.valor)));
-    const e = 6, d = 56, topo = 10, base = altura - 26;
+    const e = 6, d = margem(esc.marcas), topo = 10, base = altura - 26;
     const x = (i) => e + ((t[i] - t[0]) / (t.at(-1) - t[0])) * (w - e - d), y = (v) => base - ((v - esc.de) / (esc.ate - esc.de)) * (base - topo);
     const caminho = pontos.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.valor).toFixed(1)}`).join(''), fim = pontos.length - 1;
     // Um rótulo por mês, saltando meses quando não cabem.
@@ -49,14 +52,14 @@ export function linha(alvo, pontos, nome, altura = 180) {
 export function barras(alvo, serie, altura = 220) {
   montar(alvo, (w) => {
     const esc = escala(0, Math.max(100, ...serie.flatMap((s) => [s.entrou, s.saiu])));
-    const d = 44, topo = 10, base = altura - 26, faixa = (w - d) / serie.length, larg = Math.min(24, faixa * 0.3);
+    const d = margem(esc.marcas), topo = 10, base = altura - 26, faixa = (w - d) / serie.length, larg = Math.min(24, faixa * 0.3);
     const y = (v) => base - (Math.max(0, v) / esc.ate) * (base - topo), centro = (i) => faixa * i + faixa / 2;
     const barra = (cls, x0, v) => { const y0 = y(v), h = base - y0, r = Math.min(4, h); return h > 0 && html`<path class="${cls}" d="M${x0},${base}V${y0 + r}q0,${-r} ${r},${-r}H${x0 + larg - r}q${r},0 ${r},${r}V${base}Z"/>`; };
     por(alvo, html`<svg width="${w}" height="${altura}" tabindex="0" role="img" aria-label="Entradas e saídas por mês; use as setas para ler cada mês">
       ${esc.marcas.map((m) => html`<line class="grade" x1="0" x2="${w - d}" y1="${y(m)}" y2="${y(m)}"/><text x="${w - d + 8}" y="${y(m) + 4}">${dinheiroCurto(m)}</text>`)}
       ${serie.map((s, i) => html`<g class="mes">${barra('entrou', centro(i) - larg - 1, s.entrou)}${barra('saiu', centro(i) + 1, s.saiu)}<text x="${centro(i)}" y="${altura - 6}" text-anchor="middle">${mesCurto(s.mes)}</text></g>`)}</svg><div class="dica" hidden></div>`);
     const grupos = [...alvo.querySelectorAll('.mes')];
-    leitura(alvo, serie.map((_, i) => centro(i)), (i) => html`<b>${inicial(mesLongo(serie[i].mes))}</b>Entrou ${dinheiro(serie[i].entrou)}<br>Saiu ${dinheiro(serie[i].saiu)}<br>Resultado ${dinheiro(serie[i].resultado)}`,
+    leitura(alvo, serie.map((_, i) => centro(i)), (i) => html`<b>${inicial(mesLongo(serie[i].mes))}</b>Entrou ${dinheiro(serie[i].entrou)}<br>Saiu ${dinheiro(serie[i].saiu)}<br>Resultado ${dinheiro(serie[i].resultado)}${serie[i].cartao !== 0 && html`<br>Compras no cartão ${dinheiro(serie[i].cartao)}`}`,
       (i) => grupos.forEach((g, j) => g.classList.toggle('apagado', i >= 0 && j !== i)));
   });
 }

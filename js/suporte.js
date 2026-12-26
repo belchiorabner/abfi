@@ -1,5 +1,5 @@
 // Suporte: explica como cada lançamento conta, procura o que parece errado e responde dúvidas. Tudo calculado aqui, sem enviar nada.
-import { diasEntre, lerValor, loja, mesDe, normalizar, parcelaDe, somarDias, soma } from './nucleo.js';
+import { diasEntre, lerValor, loja, mesDe, normalizar, parcelaDe, resumoDoMes, somarDias, soma } from './nucleo.js';
 import { dataCurta, dinheiro, mesLongo } from './tela.js';
 
 const daConta = (l) => l.conta?.nome ?? 'conta removida', noBanco = (l) => l.conta?.tipo === 'BANK', noCartao = (l) => l.conta?.tipo === 'CREDIT';
@@ -16,24 +16,30 @@ export function parDoPagamento(l, e) {
 /** `frase` resume em uma linha; `detalhes` completa. */
 export function explicar(l, e, hoje) {
   const mes = mesLongo(mesDe(l.data)), id = l.categoria.id, detalhes = [];
-  const r = (frase) => ({ conta: Boolean(l.contabiliza), frase, detalhes });
+  const r = (frase) => ({ conta: Boolean(l.naConta), frase, detalhes });
   if (l.status === 'PENDING') detalhes.push('Pendente: o banco ainda não confirmou. Ele pode mudar de valor ou sumir quando confirmar.');
   if (l.ignorada) return r('Fora das somas, porque está marcado como "Ignorar nas somas do mês".');
   if (l.moeda !== 'BRL') return r('Fora das somas, porque está em outra moeda.');
   if (id === 'pagamento-cartao') {
     const par = parDoPagamento(l, e);
-    detalhes.unshift(par ? `O outro lado é "${par.titulo}", em ${daConta(par)}, no dia ${dataCurta(par.data)}. Também fica fora das somas.`
-      : noBanco(l) ? 'Não achei o crédito de mesmo valor em nenhum cartão conectado. Se for de um cartão que não está no AbFi, mude a categoria para "Fatura de cartão não conectado", ou o gasto some das somas.'
-        : 'Não achei o débito de mesmo valor em nenhuma conta conectada. Se você pagou por uma conta que não está no AbFi, está certo assim.');
-    return r('Fora das somas: é pagamento de fatura, e as compras do cartão já contaram uma a uma.');
+    detalhes.unshift(par ? `O outro lado é "${par.titulo}", em ${daConta(par)}, no dia ${dataCurta(par.data)}.`
+      : noBanco(l) ? 'Não achei o crédito de mesmo valor em nenhum cartão conectado. Se for de um cartão que não está no AbFi, mude a categoria para "Fatura de cartão não conectado", ou o gasto não aparece nas categorias.'
+        : 'Não achei o débito de mesmo valor em nenhuma conta conectada. Se você pagou por uma conta que não está no AbFi, esse dinheiro não aparece no "Saiu".');
+    if (noCartao(l)) return r('Fora das somas: é o cartão recebendo o pagamento da fatura. O que conta no "Saiu" é o débito na sua conta.');
+    detalhes.push('As compras desta fatura aparecem uma a uma nas categorias, no dia de cada uma, e não somam de novo no "Saiu".');
+    return r(l.data > hoje ? `Pagamento de fatura previsto para ${dataCurta(l.data)}. Ainda não entrou no "Saiu" de ${mes}.` : `Conta no "Saiu" de ${mes}: é o pagamento da fatura.`);
   }
   if (id === 'entre-contas') return r('Fora das somas: o dinheiro só mudou de uma conta sua para outra.');
   if (id === 'aplicacoes') return r('Fora das somas: aplicar ou resgatar não é gasto nem ganho.');
   if (!l.contabiliza) return r('Fora das somas, por causa da categoria.');
-  if (id === 'cartao-externo') detalhes.unshift('É a fatura de um cartão que não está conectado. As compras dele não aparecem aqui, então o gasto conta pelo pagamento.');
+  if (id === 'cartao-externo') detalhes.unshift('É a fatura de um cartão que não está conectado. As compras dele não aparecem aqui, então o pagamento também conta como gasto nas categorias.');
   if (l.parcelas > 1) detalhes.unshift(`É a parcela ${l.parcela} de ${l.parcelas}. Cada parcela conta no mês dela.`);
-  if (noCartao(l) && l.valor < 0) detalhes.push('Compra no cartão conta no mês da compra. O pagamento da fatura não conta de novo.');
   detalhes.push(l.categoriaUsuario ? 'A categoria foi escolhida por você.' : e.regras.some((x) => normalizar(l.descricao).includes(normalizar(x.texto))) ? 'A categoria veio de uma regra sua.' : 'A categoria é automática. Você pode mudar.');
+  if (l.compraNoCartao) {
+    if (l.data > hoje) return r(`Compra no cartão prevista para ${dataCurta(l.data)}. Ainda não entrou nas categorias de ${mes}.`);
+    if (l.valor > 0) return r(l.natureza === 'despesa' ? `Reduz os gastos de ${mes}, em ${l.categoria.nome}: é dinheiro devolvido no cartão. Na conta, vira uma fatura menor.` : `É crédito no cartão, em ${l.categoria.nome}. Não entra no "Entrou": vira uma fatura menor.`);
+    return r(`Compra no cartão: conta nos gastos de ${mes}, em ${l.categoria.nome}. No "Saiu", entra quando a fatura é paga.`);
+  }
   if (l.data > hoje) return r(`Previsto para ${dataCurta(l.data)}. Ainda não entrou nas somas de ${mes}.`);
   if (l.natureza === 'despesa' && l.valor > 0) return r(`Reduz o "Saiu" de ${mes}, em ${l.categoria.nome}: é dinheiro devolvido.`);
   if (l.natureza === 'receita' && l.valor < 0) return r(`Reduz o "Entrou" de ${mes}, em ${l.categoria.nome}.`);
@@ -42,10 +48,9 @@ export function explicar(l, e, hoje) {
 
 /** De onde vem o "Saiu" do mês, e o que saiu da conta sem ser gasto. */
 export function composicaoDoMes(e, mes, hoje) {
-  const l = e.lancamentos.filter((x) => mesDe(x.data) === mes && x.data <= hoje && x.moeda === 'BRL'), gastos = l.filter((x) => x.contabiliza && x.natureza === 'despesa');
+  const l = e.lancamentos.filter((x) => mesDe(x.data) === mes && x.data <= hoje && x.moeda === 'BRL'), { saiu, faturas, cartao } = resumoDoMes(e.lancamentos, mes, hoje);
   const fora = (f) => -soma(l.filter((x) => noBanco(x) && x.valor < 0 && f(x)), (x) => x.valor) || 0, cat = (id) => fora((x) => !x.ignorada && x.categoria.id === id);
-  const r = { conta: -soma(gastos.filter((x) => !noCartao(x)), (x) => x.valor) || 0, cartao: -soma(gastos.filter(noCartao), (x) => x.valor) || 0, faturas: cat('pagamento-cartao'), entreContas: cat('entre-contas'), aplicacoes: cat('aplicacoes'), ignorados: fora((x) => x.ignorada) };
-  return { ...r, saiu: r.conta + r.cartao };
+  return { saiu, conta: saiu - faturas, faturas, cartao, entreContas: cat('entre-contas'), aplicacoes: cat('aplicacoes'), ignorados: fora((x) => x.ignorada) };
 }
 
 /* ---------- conferência automática ---------- */
@@ -94,7 +99,10 @@ export function conferir(e, hoje) {
   };
 
   const pagos = cartoes.length ? gastosNaConta.filter((x) => daFatura(x) || creditos.some((c) => c.valor === -x.valor && perto(c, x, 10) && !parDoPagamento(c, e)) || (x.categoria.id !== 'cartao-externo' && parecePagarCartao(x))) : [];
-  add('fatura', 'Pagamento de fatura contado como gasto', 'Se for de um cartão conectado, as compras já contaram e este valor está em dobro.', pagos.map((x) => [x]), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
+  add('fatura', 'Pagamento de fatura somado nas categorias', 'O "Saiu" está certo. Mas, se for de um cartão conectado, as compras já estão nas categorias, e este valor está em dobro lá e nos limites.', pagos.map((x) => [x]), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
+
+  const escondidos = l.filter((x) => noBanco(x) && x.valor < 0 && ['entre-contas', 'aplicacoes'].includes(x.categoria.id) && (daFatura(x) || parecePagarCartao(x)));
+  add('fora', 'Pagamento de fatura fora do "Saiu"', 'Parece o pagamento de um cartão, mas a categoria tira este valor do "Saiu".', escondidos.map((x) => [x]), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
 
   const restantes = l.filter((x) => x.contabiliza && !pagos.includes(x));
   add('repetido', 'Cobranças iguais', `Mesmo lugar, mesmo valor, em dias próximos. Pode ser cobrança em dobro ou duas compras de verdade. Se for erro, conteste com o banco e, no lançamento, marque "Ignorar nas somas do mês". Valores abaixo de ${dinheiro(MINIMO)} não aparecem aqui.`, repetidos(restantes.filter((x) => x.origem !== 'manual')));
@@ -108,7 +116,7 @@ export function conferir(e, hoje) {
 
   const primeiro = l.filter(noCartao).at(-1)?.data;
   const orfaos = primeiro ? l.filter((x) => noBanco(x) && x.valor < 0 && x.categoria.id === 'pagamento-cartao' && !x.categoriaUsuario && x.data > primeiro && !parDoPagamento(x, e) && !daFatura(x)) : [];
-  add('orfao', 'Pagamento de um cartão que não achei', 'Está fora das somas, mas nenhum cartão conectado recebeu este valor. Se o cartão não está no AbFi, o gasto dele sumiu.', orfaos.map((x) => [x]), { rotulo: 'O cartão não está no AbFi', categoriaId: 'cartao-externo' });
+  add('orfao', 'Pagamento de um cartão que não achei', 'Conta no "Saiu", mas nenhum cartão conectado recebeu este valor. Se o cartão não está no AbFi, o gasto dele não aparece nas categorias.', orfaos.map((x) => [x]), { rotulo: 'O cartão não está no AbFi', categoriaId: 'cartao-externo' });
   return grupos;
 }
 
@@ -118,21 +126,23 @@ export const PERGUNTAS = [
   { p: 'A fatura do cartão é contada duas vezes?', termos: 'dobro duplicado duplicada duas vezes 2x dupla pagamento fatura compras soma somar debito credito cobrada contada conta paga',
     r: (e, hoje) => {
       const pagos = e.lancamentos.filter((l) => noBanco(l) && l.valor < 0 && l.categoria.id === 'pagamento-cartao' && l.data <= hoje), n = conte(conferir(e, hoje), 'fatura');
-      return ['Não. Contam as compras, uma a uma, no mês de cada uma. O pagamento da fatura fica em cinza e fora das somas.', !e.contas.some((c) => c.tipo === 'CREDIT' && c.ativa && c.origem !== 'manual') ? 'Nenhum cartão está conectado. Nesse caso, o pagamento da fatura conta como gasto, porque é o único registro dele.'
-        : n ? `Atenção: ${plural(n, 'pagamento parece', 'pagamentos parecem')} estar contando como gasto. Veja na Conferência, nesta tela.` : pagos.length ? `Hoje há ${plural(pagos.length, 'pagamento de fatura', 'pagamentos de fatura')} fora das somas, e não achei nenhum contado como gasto.` : ''];
+      return ['Não. No "Saiu", conta só o pagamento da fatura, no dia em que o dinheiro sai da conta. Nas categorias e nos limites, contam só as compras, no dia de cada uma. As duas medidas nunca são somadas.', !e.contas.some((c) => c.tipo === 'CREDIT' && c.ativa && c.origem !== 'manual') ? 'Nenhum cartão está conectado. Nesse caso, o pagamento da fatura também aparece nas categorias, porque é o único registro do gasto.'
+        : n ? `Atenção: ${plural(n, 'pagamento parece', 'pagamentos parecem')} estar somando também nas categorias, junto com as compras. Veja na Conferência, nesta tela.` : pagos.length ? `Hoje há ${plural(pagos.length, 'pagamento', 'pagamentos')} de fatura no "Saiu", e não achei nenhum somando também nas categorias.` : ''];
     } },
   { p: 'Fui cobrado duas vezes por uma compra?', termos: 'cobranca cobrado cobraram dobro duplicado duplicada duas vezes 2x dupla repetido repetida igual iguais mesma compra erro indevida',
     r: (e, hoje) => { const n = conte(conferir(e, hoje), 'repetido'); return [n ? `Achei ${plural(n, 'caso', 'casos')} de cobranças iguais em dias próximos. Veja na Conferência, nesta tela.` : 'Não achei cobranças iguais em dias próximos nos últimos 12 meses.', 'Uma autorização pendente pode aparecer junto com a compra confirmada por alguns dias e depois sumir. Se as duas foram confirmadas e a compra foi uma só, conteste com o banco. O AbFi só lê os dados e não contesta cobranças.']; } },
-  { p: 'Por que o "Saiu" é diferente do que saiu da minha conta?', termos: 'saiu diferente bate bater soma total mes gasto gastos calculo calculado conta corrente saldo valor',
-    r: () => ['Porque o "Saiu" conta os gastos quando eles acontecem. Uma compra no cartão entra no mês da compra, mesmo que o dinheiro só saia da conta quando você pagar a fatura.'], composicao: true },
-  { p: 'Um pagamento de fatura está contando como gasto. Como corrijo?', termos: 'corrigir corrijo mudar errado pagamento fatura gasto categoria boleto pix dobro', r: () => ['No Extrato, toque no lançamento e mude a categoria para "Pagamento de fatura". Ele fica em cinza e sai das somas na hora.', 'Isso acontece mais quando a fatura é paga por boleto ou Pix, ou por uma conta que não está no AbFi.'] },
-  { p: 'Tenho um cartão que não está conectado. O que muda?', termos: 'cartao nao conectado conecta externo outro manual adicionar cadastrar inter sumiu gasto fatura', r: () => ['Em Cartões, toque em "Adicionar cartão" e informe o valor e o vencimento de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o seu patrimônio.', 'Como as compras dele não aparecem, o gasto conta quando a fatura é paga. O app procura na sua conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado". Se não achar, mude a categoria desse pagamento à mão.', 'Se você paga por uma conta que também não está no AbFi, use Novo lançamento com essa mesma categoria.'] },
-  { p: 'Por que um lançamento está em cinza?', termos: 'cinza apagado cor fora das somas ignorado nao conta', r: () => ['Cinza quer dizer fora das somas. É o caso de pagamento de fatura, transferência entre suas contas, aplicação, resgate e o que você marcou para ignorar.', 'Toque no lançamento: a explicação aparece no alto.'] },
+  { p: 'Gastei mais do que ganhei neste mês?', termos: 'negativo positivo vermelho verde resultado gastei ganhei sobrou faltou mes fechou distorcao',
+    r: (e, hoje) => { const m = resumoDoMes(e.lancamentos, mesDe(hoje), hoje); return [`Em ${mesLongo(mesDe(hoje))}, até hoje: na conta, entrou menos saiu dá ${dinheiro(m.resultado)}.${m.cartao || m.faturas ? ` Pelo que você gastou, com as compras no cartão no lugar da fatura paga, dá ${dinheiro(m.porCompra)}.` : ''}`, 'O primeiro mostra o dinheiro que se moveu na conta. O segundo mostra se você viveu dentro do que ganhou: é ele que revela uma fatura alta antes de ela vencer.']; } },
+  { p: 'Por que o "Saiu" é diferente dos meus gastos por categoria?', termos: 'saiu diferente bate bater soma total mes gasto gastos calculo calculado conta corrente saldo valor',
+    r: () => ['Porque são medidas diferentes. O "Saiu" é o dinheiro que saiu das suas contas, inclusive a fatura, no dia do pagamento. As categorias mostram o que você comprou, no dia da compra, inclusive no cartão.', 'Transferência entre as suas contas e aplicação não entram em nenhuma das duas.'], composicao: true },
+  { p: 'Um pagamento de fatura está somando nas categorias. Como corrijo?', termos: 'corrigir corrijo mudar errado pagamento fatura gasto categoria boleto pix dobro', r: () => ['No Extrato, toque no lançamento e mude a categoria para "Pagamento de fatura". Ele continua no "Saiu" e deixa de somar nas categorias, onde as compras já estão.', 'Isso acontece mais quando a fatura é paga por boleto ou Pix, ou por uma conta que não está no AbFi.'] },
+  { p: 'Tenho um cartão que não está conectado. O que muda?', termos: 'cartao nao conectado conecta externo outro manual adicionar cadastrar inter sumiu gasto fatura', r: () => ['Em Cartões, toque em "Adicionar cartão" e informe o valor e o vencimento de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o seu patrimônio.', 'Como as compras dele não aparecem, o gasto conta quando a fatura é paga, também nas categorias. O app procura na sua conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado". Se não achar, mude a categoria desse pagamento à mão.', 'Se você paga por uma conta que também não está no AbFi, use Novo lançamento com essa mesma categoria.'] },
+  { p: 'Por que um lançamento está em cinza?', termos: 'cinza apagado cor fora das somas ignorado nao conta', r: () => ['Cinza quer dizer fora das somas. É o caso de transferência entre suas contas, aplicação, resgate, o crédito do pagamento dentro do cartão e o que você marcou para ignorar.', 'Na compra no cartão, só o valor fica em cinza: ela já conta nas categorias, e entra no "Saiu" quando a fatura é paga.', 'Toque no lançamento: a explicação aparece no alto.'] },
   { p: 'O que quer dizer "pendente"?', termos: 'pendente pendencia confirmado autorizacao processando', r: () => ['O banco avisou do lançamento, mas ainda não confirmou. Ele já conta nas somas, se for gasto ou ganho. Quando o banco confirmar, o valor pode mudar um pouco, ou o lançamento pode sumir.'] },
-  { p: 'Como as parcelas são contadas?', termos: 'parcela parcelas parcelado parcelada parcelamento prestacao vezes compra futura futuras', r: () => ['Cada parcela conta no mês dela. Uma compra de 10 vezes de R$ 100,00 pesa R$ 100,00 por mês, e não R$ 1.000,00 de uma vez.', 'As que faltam aparecem em Cartões, em "Parcelas em andamento".'] },
+  { p: 'Como as parcelas são contadas?', termos: 'parcela parcelas parcelado parcelada parcelamento prestacao vezes compra futura futuras', r: () => ['Nas categorias, cada parcela conta no mês dela. Uma compra de 10 vezes de R$ 100,00 pesa R$ 100,00 por mês, e não R$ 1.000,00 de uma vez. No "Saiu", a parcela entra dentro da fatura paga.', 'As que faltam aparecem em Cartões, em "Parcelas em andamento".'] },
   { p: 'A fatura em aberto não bate com a do banco. Por quê?', termos: 'fatura aberto aberta bate diferente valor estimada estimativa fechamento limite cartao', r: () => ['Ela é uma estimativa: soma as compras desde o último fechamento que o banco informou. Compras recentes podem demorar a chegar, e o banco pode incluir encargos ou saldo anterior.', 'Quando a fatura fechar, compare com o arquivo dela nesta tela.'] },
   { p: 'Falta um lançamento no Extrato. O que faço?', termos: 'falta faltando compra compras sumiu nao aparece lancamento atrasado atraso saldo desatualizado atualizar demora novo', r: (e) => { const d = e.conexoes.map((c) => c.atualizadoEm).filter(Boolean).sort(); return ['Os dados chegam cerca de uma vez por dia, e uma compra pode levar alguns dias para o banco informar.', d.length ? `A leitura mais antiga entre os seus bancos é de ${dataCurta(d[0].slice(0, 10))}. Em Conexões, "Buscar dados novos" traz o que já foi recebido.` : 'Nenhum banco está conectado. Conecte em Conexões, ou use Novo lançamento.', 'Se faltar há mais de uma semana, compare com o extrato do banco nesta tela para achar o que ficou de fora.']; } },
-  { p: 'Como um estorno é contado?', termos: 'estorno estornado devolucao devolvido reembolso cancelada cancelamento cashback credito', r: () => ['O estorno diminui o "Saiu" do mês em que chegou, na categoria dele. Se ficar em outra categoria, mude para a mesma da compra.'] },
+  { p: 'Como um estorno é contado?', termos: 'estorno estornado devolucao devolvido reembolso cancelada cancelamento cashback credito', r: () => ['O estorno diminui os gastos do mês em que chegou, na categoria dele. No cartão, ele aparece no "Saiu" como uma fatura menor. Se ficar em outra categoria, mude para a mesma da compra.'] },
   { p: 'Passei dinheiro entre as minhas contas. Conta como gasto?', termos: 'transferencia transferir pix ted minhas contas entre propria gasto receita entrou', r: (e, hoje) => { const n = conte(conferir(e, hoje), 'entre'); return ['Não deveria. O AbFi reconhece quando o banco informa que o dono das duas contas é o mesmo. Se não informar, mude a categoria dos dois lados para "Entre minhas contas".', n ? `Achei ${plural(n, 'transferência que parece ser', 'transferências que parecem ser')} entre contas suas. Veja na Conferência, nesta tela.` : '']; } },
   { p: 'Como faço o app acertar a categoria sozinho?', termos: 'categoria regra regras sempre automatica errada mudar classificar', r: () => ['Toque no lançamento, escolha a categoria e marque "Usar sempre esta categoria". Isso cria uma regra, que você pode ver e remover em Conexões.', 'Evite criar regra para nomes genéricos, como "Pagamento de boleto", porque ela pegaria outros gastos.'] },
   { p: 'Não reconheço uma cobrança. O que faço?', termos: 'reconheco desconheco estranha estranho fraude golpe clonado contestar contestacao indevida cobranca compra', r: () => ['Veja a descrição original do banco tocando no lançamento: o nome da empresa costuma ser diferente do nome da loja. Confira também se é uma assinatura ou uma parcela antiga.', 'Se ainda não reconhecer, bloqueie o cartão no app do banco e conteste a compra por lá.'] },

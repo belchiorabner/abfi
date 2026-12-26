@@ -107,26 +107,36 @@ export function preparar(estado) {
       ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
     const categoria = categorias.get(id) ?? categorias.get('outros');
     const natureza = categoria.tipo === 'misto' ? (t.valor < 0 ? 'despesa' : 'receita') : categoria.tipo;
+    const conta = contas.get(t.contaId), vale = !t.ignorada && t.moeda === 'BRL', cartao = conta?.tipo === 'CREDIT';
     return {
-      ...t, descricaoUsuario, categoria, natureza, conta: contas.get(t.contaId), titulo: descricaoUsuario || t.descricao, emParcelas: Boolean(compra),
-      contabiliza: !t.ignorada && natureza !== 'neutro' && t.moeda === 'BRL',
+      ...t, descricaoUsuario, categoria, natureza, conta, titulo: descricaoUsuario || t.descricao, emParcelas: Boolean(compra),
+      contabiliza: vale && natureza !== 'neutro', // é gasto ou ganho: vai para as categorias e os limites, na data da compra
+      naConta: vale && !cartao && (natureza !== 'neutro' || categoria.id === 'pagamento-cartao'), // mexeu no dinheiro: vai para Entrou e Saiu
+      compraNoCartao: vale && cartao && natureza !== 'neutro', // entra no Saiu depois, dentro da fatura paga
     };
   });
   lancamentos.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : a.id < b.id ? 1 : -1));
   return { ...estado, categoriasTodas: [...categorias.values()], lancamentos };
 }
 
-/** Estorno reduz a despesa da própria categoria em vez de virar receita. Entrou − saiu = soma dos valores. */
-function totais(lista) {
-  const ok = lista.filter((l) => l.contabiliza);
-  const entrou = soma(ok.filter((l) => l.natureza === 'receita'), (l) => l.valor);
-  const saiu = -soma(ok.filter((l) => l.natureza === 'despesa'), (l) => l.valor) || 0;
+/** Estorno reduz a despesa em vez de virar receita. Entrou − saiu = soma dos valores. */
+function entrouSaiu(lista) {
+  const entrou = soma(lista.filter((l) => l.natureza === 'receita'), (l) => l.valor), saiu = -soma(lista.filter((l) => l.natureza !== 'receita'), (l) => l.valor) || 0;
   return { entrou, saiu, resultado: entrou - saiu };
 }
-export const resumir = totais;
+/**
+ * Entrou, Saiu e Resultado seguem o dinheiro na conta: a compra no cartão só pesa quando a fatura é paga.
+ * `cartao` são as compras do período, e `porCompra` é o resultado com elas no lugar das `faturas` pagas.
+ */
+export function resumir(lista) {
+  const r = entrouSaiu(lista.filter((l) => l.naConta)), faturas = -soma(lista.filter((l) => l.naConta && l.natureza === 'neutro'), (l) => l.valor) || 0, cartao = -soma(lista.filter((l) => l.compraNoCartao), (l) => l.valor) || 0;
+  return { ...r, faturas, cartao, porCompra: r.resultado + faturas - cartao };
+}
+/** Gastos e receitas pela data da compra, inclusive no cartão. O pagamento da fatura não entra. */
+export const resumirCompras = (lista) => entrouSaiu(lista.filter((l) => l.contabiliza));
 export function resumoDoMes(lancamentos, mes, hoje) {
   const doMes = lancamentos.filter((l) => mesDe(l.data) === mes);
-  return { ...totais(doMes.filter((l) => l.data <= hoje)), previsto: totais(doMes.filter((l) => l.data > hoje)) };
+  return { ...resumir(doMes.filter((l) => l.data <= hoje)), previsto: resumir(doMes.filter((l) => l.data > hoje)) };
 }
 export function serieMensal(lancamentos, ate, n, hoje) {
   return Array.from({ length: n }, (_, i) => {
@@ -291,6 +301,6 @@ export function avisos(estado, hoje, dinheiro, dataCurta) {
 /** CSV para Excel em português. Texto que começa como fórmula ganha apóstrofo, para a planilha não executá-lo. */
 export function paraCsv(lancamentos) {
   const texto = (s) => `"${String(s ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
-  const linhas = lancamentos.map((l) => [l.data.split('-').reverse().join('/'), texto(l.titulo), texto(l.categoria.nome), texto(l.conta?.nome), (l.valor / 100).toFixed(2).replace('.', ','), l.moeda, l.ignorada ? 'sim' : 'não', texto(l.nota)].join(';'));
-  return '\ufeff' + ['Data;Descrição;Categoria;Conta;Valor;Moeda;Ignorado;Nota', ...linhas].join('\r\n');
+  const linhas = lancamentos.map((l) => [l.data.split('-').reverse().join('/'), texto(l.titulo), texto(l.categoria.nome), texto(l.conta?.nome), (l.valor / 100).toFixed(2).replace('.', ','), l.moeda, l.ignorada ? 'sim' : 'não', texto(l.nota), l.naConta ? (l.natureza === 'receita' ? 'Entrou' : 'Saiu') : l.compraNoCartao ? 'Compra no cartão' : 'Fora das somas'].join(';'));
+  return '\ufeff' + ['Data;Descrição;Categoria;Conta;Valor;Moeda;Ignorado;Nota;Soma em', ...linhas].join('\r\n');
 }
