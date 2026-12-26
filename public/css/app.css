@@ -108,3 +108,11 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 #acesso .passos { margin-top: 26px; } #acesso .passos p { color: var(--suave); }
 @media (max-width: 400px) { .trio { gap: 10px; } .trio dd, .heroi .pilha dd { font-size: 15px; font-stretch: 88%; } }
 @media (prefers-reduced-motion: no-preference) { .botao { transition: background .12s, opacity .12s; } }
+
+/* suporte */
+.estreito, .comparar { max-width: 560px; } .comparar { display: grid; gap: 14px; margin-top: 18px; } .explica { border-left: 3px solid var(--tinta); padding-left: 12px; font-size: 15px; }
+.perguntas { margin-top: 18px; } .perguntas li { border-top: 1px solid var(--linha); } .perguntas li:last-child { border-bottom: 1px solid var(--linha); } .perguntas details { margin: 0; } .perguntas summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 10px 0; font-size: 16px; font-weight: 550; color: var(--tinta); list-style: none; } .perguntas summary::-webkit-details-marker { display: none; } .perguntas summary::after { content: '+'; font-size: 20px; font-weight: 400; color: var(--suave); } .perguntas [open] > summary::after { content: '−'; } .perguntas p { max-width: 72ch; margin-bottom: 12px; }
+.explicados { margin-top: 18px; } .explicados > li.porque, .lista > li.porque { border-top: 0; padding: 0 0 14px; max-width: 72ch; }
+.conta-do-mes { max-width: 460px; margin: 4px 0 18px; } .conta-do-mes caption { text-align: left; font-weight: 600; padding-bottom: 6px; } .conta-do-mes .soma td { font-weight: 650; border-top-color: var(--tinta); } .conta-do-mes td { white-space: normal; } .conta-do-mes td:last-child { white-space: nowrap; }
+.grupo { margin-top: 30px; } .grupo > p { margin: 4px 0 14px; } .caso + .caso { margin-top: 22px; } .decidir { display: flex; flex-wrap: wrap; gap: 0 24px; } .decidir .elo { margin: 0; min-height: 44px; }
+.rotulo small { font-size: 14px; margin-left: 4px; }

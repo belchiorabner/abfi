@@ -1,6 +1,6 @@
 # AbFi
 
-App de finanças pessoais no estilo do Mobills: contas, cartões, orçamento, metas, investimentos e bens, com os dados chegando pelo Open Finance. Roda no seu computador ou inteiro dentro do iPhone.
+App de finanças pessoais no estilo do Mobills: contas, cartões, orçamento, metas, investimentos, bens e uma aba de suporte que confere os lançamentos, com os dados chegando pelo Open Finance. Roda no seu computador ou inteiro dentro do iPhone.
 
 ## Começar no computador
 
@@ -34,6 +34,8 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 - **Compras no cartão contam no mês da compra**, e parcelas, no mês de cada parcela.
 - **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
+- **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento: o app procura na conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado".
+- **Suporte** explica como cada lançamento conta, aponta suspeitas (fatura contada como gasto, cobranças iguais, transferência entre suas contas) e compara o extrato ou a fatura em PDF, OFX ou CSV com os lançamentos. As respostas são prontas, sem inteligência artificial, e o arquivo é lido no próprio aparelho, sem ser guardado. A leitura de PDF varia com o banco: confira a soma lida com o total da fatura.
 - **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
 - **Imóveis, veículos e outros bens** você cadastra em Bens, no Resumo, e atualiza quando o valor mudar. Se houver financiamento, só a parte já paga entra no patrimônio. Incluir ou reavaliar um bem também move a linha de evolução.
 - **A evolução do patrimônio** começa no dia em que você passa a usar o app: o Open Finance não informa saldos passados.
@@ -77,6 +79,9 @@ O próximo acesso pede uma senha nova, e os dados continuam lá.
 | Onde | O quê |
 |---|---|
 | `public/js/nucleo.js` | todas as regras de cálculo, em funções puras |
+| `public/js/suporte.js` | explicações, conferência automática e perguntas da aba Suporte |
+| `public/js/documento.js` | leitura de PDF, OFX e CSV e comparação com os lançamentos |
+| `public/pdf/` | PDF.js 5.5.207 (Mozilla, Apache 2.0). As versões de 5.6.83 até antes da 6.2.108 têm falha grave, e as 6.x pedem Safari 18 |
 | `public/js/categorias.js` | categorias do app e correspondência com as da Pluggy |
 | `public/js/app.js` | telas e formulários |
 | `public/js/motor/conversao.js` | conversão dos dados da Pluggy (sinais, datas, moeda) |

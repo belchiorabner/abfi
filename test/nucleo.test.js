@@ -90,7 +90,10 @@ test('cartão: fatura em aberto só conta depois do fechamento; parcelas restant
   const r = n.resumoDoCartao(cartao, e, HOJE);
   assert.equal(r.emAberto, 2000 - 500 + 5000);
   assert.deepEqual(r.parcelamentos.map((p) => [p.nome, p.faltam, p.restante, p.termina]), [['Loja', 7, 35000, '2027-07']]);
-  assert.match(n.avisos(e, HOJE, String, String)[0].texto, /vence em 2 dias/);
+  // O banco não listou o pagamento na fatura, mas o crédito de mesmo valor chegou ao cartão depois do fechamento: está paga.
+  assert.equal(r.paga, true); assert.equal(n.avisos(e, HOJE, String, String).length, 0);
+  const semPagar = { ...e, lancamentos: e.lancamentos.filter((l) => l.categoria.id !== 'pagamento-cartao') };
+  assert.equal(n.resumoDoCartao(cartao, semPagar, HOJE).paga, false); assert.match(n.avisos(semPagar, HOJE, String, String)[0].texto, /vence em 2 dias/);
   assert.equal(n.resumoDoCartao(cartao, { ...e, faturas: [] }, HOJE).emAberto, null);
 });
 test('alocação soma 100% e as taxas saem legíveis', () => {
@@ -105,4 +108,18 @@ test('toda categoria da Pluggy cai numa categoria que existe', () => {
   for (const [id, esperado] of [['01010000', 'salario'], ['05100000', 'pagamento-cartao'], ['05090004', 'transferencias'], ['04020000', 'entre-contas'], ['03060000', 'rendimentos'], ['03020000', 'aplicacoes'], ['07020002', 'educacao'], ['07010002', 'servicos'], ['19050001', 'transporte'], ['200300000', 'seguros'], ['17020002', 'moradia'], [null, 'outros'], ['88000000', 'outros']]) {
     assert.equal(categoriaDaPluggy(id), esperado, String(id)); assert.ok(ids.has(esperado));
   }
+});
+
+test('todas as faturas: soma cartões conectados e cadastrados à mão, por cartão e por mês', () => {
+  const c = (id, origem) => ({ id, origem, nome: id, tipo: 'CREDIT', moeda: 'BRL', ativa: 1, saldo: 0 }), f = (id, contaId, vencimento, total, pago, fechamento = null) => ({ id, contaId, vencimento, total, pago, fechamento });
+  const e = com([t('2026-12-10', -2000, 'mercado', { contaId: 'k' }), t('2026-12-04', -900, 'mercado', { contaId: 'k' })], {
+    contas: [c('k', 'pluggy'), c('mao', 'manual'), c('vazio', 'pluggy')],
+    faturas: [f('1', 'k', '2026-11-22', 7000, 7000, '2026-11-05'), f('2', 'k', '2026-12-22', 9000, 0, '2026-12-05'), f('3', 'mao', '2026-12-10', 4000, 0), f('4', 'mao', '2027-01-10', 3000, 0), f('5', 'mao', '2026-11-10', 1000, 1000)],
+  });
+  const r = n.resumoDasFaturas(e, HOJE), por = Object.fromEntries(r.cartoes.map((x) => [x.conta.id, x]));
+  assert.deepEqual([r.fechado, r.emAberto, r.total], [9000 + 4000 + 3000, 2000, 18000]);
+  assert.deepEqual([por.k.total, por.mao.total, por.mao.vencida, por.vazio.semValor], [11000, 7000, true, true]);
+  // A aberta do cartão conectado cai no mês seguinte ao da última fechada.
+  assert.deepEqual(r.meses.map((m) => [m.mes, m.total, m.estimada]), [['2027-01', 5000, true], ['2026-12', 13000, false], ['2026-11', 8000, false]]);
+  assert.match(n.avisos(e, HOJE, String, String).map((a) => a.texto).join('|'), /Fatura mao de 4000 venceu em 2026-12-10/);
 });

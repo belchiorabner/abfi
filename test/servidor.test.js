@@ -100,6 +100,24 @@ test('primeira sincronização: sinais, páginas, fatura paga e investimentos', 
   assert.deepEqual(e.historico, [{ data: HOJE, contas: 150055, cartoes: 80000, investimentos: 501 * 1050, bens: 0 }]);
   assert.equal(e.contas.find((c) => c.id === 'cartao').vencimento, '2027-01-10');
 });
+test('cartão cadastrado à mão: fatura vira dívida, acha o pagamento e conta como gasto uma vez', async () => {
+  const c0 = await estado(), saldoAntes = c0.historico.at(-1).cartoes;
+  assert.equal((await chamar('POST', '/api/cartoes', { nome: 'Cartão Litoral', total: 12345, vencimento: '2026-12-28', paga: false })).status, 200);
+  let e = await estado(), k = e.contas.find((c) => c.nome === 'Cartão Litoral'), f = e.faturas.find((x) => x.contaId === k.id);
+  assert.deepEqual([k.tipo, k.origem, k.saldo, f.total, f.pago], ['CREDIT', 'manual', 12345, 12345, 0]); assert.equal(e.historico.at(-1).cartoes, saldoAntes + 12345);
+  // Não aceita lançamento, segunda fatura no mesmo mês, nem mexer em fatura que veio do banco.
+  assert.equal((await chamar('POST', '/api/lancamentos', { itens: [{ contaId: k.id, data: HOJE, valor: -100, descricao: 'x', categoriaId: 'outros' }] })).status, 404);
+  assert.equal((await chamar('POST', '/api/faturas', { contaId: k.id, total: 1, vencimento: '2026-12-02' })).status, 400);
+  assert.equal((await chamar('PATCH', '/api/faturas/f1', { total: 1, vencimento: '2026-12-02' })).status, 404); assert.equal((await chamar('DELETE', '/api/cartoes/cartao')).status, 404);
+  // O débito de R$ 120,10 da conta é igual a uma fatura: ela fica paga, e o débito passa a contar como cartão não conectado.
+  assert.equal((await chamar('PATCH', `/api/faturas/${f.id}`, { total: 12010, vencimento: '2026-12-15', paga: false })).status, 200);
+  e = await estado(); f = e.faturas.find((x) => x.contaId === k.id); const luz = e.lancamentos.find((l) => l.id === 'luz');
+  assert.deepEqual([f.pago, luz.categoria.id, luz.contabiliza, e.contas.find((c) => c.id === k.id).saldo], [12010, 'cartao-externo', true, 0]);
+  await chamar('POST', '/api/sincronizar'); e = await estado();
+  assert.equal(e.lancamentos.find((l) => l.id === 'luz').categoria.id, 'cartao-externo'); assert.equal(e.lancamentos.find((l) => l.id === 'pagou-fatura').categoria.id, 'pagamento-cartao');
+  await chamar('DELETE', `/api/cartoes/${k.id}`); await chamar('POST', '/api/sincronizar'); e = await estado();
+  assert.equal(e.faturas.some((x) => x.contaId === k.id), false); assert.notEqual(e.lancamentos.find((l) => l.id === 'luz').categoria.id, 'cartao-externo'); assert.equal(e.historico.at(-1).cartoes, saldoAntes);
+});
 test('repetir a sincronização não duplica nem perde o que você editou', async () => {
   await chamar('PATCH', '/api/lancamentos/mercado', { categoriaId: 'lazer', nota: 'festa', descricao: 'Mercado da festa' });
   await chamar('PATCH', '/api/lancamentos/pendente', { categoriaId: 'viagem' });
@@ -148,6 +166,12 @@ test('orçamento, meta, regra, categoria e posição manual', async () => {
   assert.equal(e.lancamentos.find((l) => l.id === 'luz').categoria.id, 'lazer'); assert.equal(e.investimentos.find((i) => i.nome === 'Bitcoin').resultado, 50);
   await chamar('PATCH', '/api/lancamentos/mercado', { categoriaId: cat.id }); await chamar('DELETE', `/api/categorias/${cat.id}`);
   e = await estado(); assert.equal(e.lancamentos.find((l) => l.id === 'mercado').categoria.id, 'mercado');
+});
+test('conferência: o que você marca como certo fica guardado e pode voltar', async () => {
+  assert.deepEqual((await estado()).conferidos, []);
+  await chamar('POST', '/api/conferidos', { chave: 'repetido:a,b' }); await chamar('POST', '/api/conferidos', { chave: 'repetido:a,b' });
+  assert.deepEqual((await estado()).conferidos, ['repetido:a,b']); assert.equal((await chamar('POST', '/api/conferidos', {})).status, 400);
+  await chamar('DELETE', '/api/conferidos'); assert.deepEqual((await estado()).conferidos, []);
 });
 test('remover o banco apaga só o que veio dele', async () => {
   assert.equal((await chamar('DELETE', `/api/conexoes/${ITEM}`)).status, 200);

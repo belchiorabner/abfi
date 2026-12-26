@@ -2,7 +2,7 @@
 import { CATEGORIAS } from '../categorias.js';
 import { TIPOS_DE_BEM, dataValida, nomesDaCompra } from '../nucleo.js';
 import { explicarErro } from './conversao.js';
-import { contasComSaldo, registrarDia, sincronizar } from './sincronia.js';
+import { contasComSaldo, quitarManuais, registrarDia, sincronizar } from './sincronia.js';
 
 const randomUUID = () => globalThis.crypto.randomUUID();
 export class ErroHttp extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -33,6 +33,9 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     return emCurso;
   }
 
+  /** Suspeitas da tela Suporte que você já marcou como certas. */
+  const conferidos = () => JSON.parse(b.ajuste('conferidos') ?? '[]');
+
   function estado() {
     registrarDia(b, hoje());
     const c = credenciais();
@@ -45,12 +48,12 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       orcamentos: b.todos('SELECT * FROM orcamentos'), metas: b.todos('SELECT * FROM metas ORDER BY prazo IS NULL, prazo, nome'),
       regras: b.todos('SELECT * FROM regras ORDER BY texto'), categorias: b.todos('SELECT * FROM categorias ORDER BY nome'),
       historico: b.todos('SELECT * FROM historico ORDER BY data'), conexoes: b.todos('SELECT * FROM conexoes ORDER BY instituicao'),
-      pluggy: { configurado: Boolean(c), origem: c?.origem ?? null, final: c ? c.clientId.slice(-4) : null }, sincronizando: Boolean(emCurso),
+      pluggy: { configurado: Boolean(c), origem: c?.origem ?? null, final: c ? c.clientId.slice(-4) : null }, sincronizando: Boolean(emCurso), conferidos: conferidos(),
     };
   }
 
   const lancamento = (d) => ({
-    contaId: existe('contas', d.contaId, "AND origem = 'manual'").id,
+    contaId: existe('contas', d.contaId, "AND origem = 'manual' AND tipo = 'BANK'").id,
     data: dia(d.data, 'a data'), descricao: texto(d.descricao, 'a descrição'),
     valor: inteiro(d.valor, 'o valor') || recusar('O valor não pode ser zero.'),
     categoriaUsuario: categoria(d.categoriaId), nota: opcional(d.nota, 'a nota', 500),
@@ -63,6 +66,12 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     tipo: Object.hasOwn(TIPOS_DE_BEM, d.tipo ?? '') ? d.tipo : recusar('Escolha imóvel, veículo ou outro.'), nome: texto(d.nome, 'o nome'),
     valor: inteiro(d.valor, 'o valor de hoje', 1), divida: inteiro(d.divida ?? 0, 'quanto falta pagar', 0),
   });
+  /** Fatura digitada: uma por cartão e por mês. */
+  const fatura = (d, contaId, id = null) => {
+    const vencimento = dia(d.vencimento, 'o vencimento'), total = inteiro(d.total, 'o valor da fatura', 1);
+    if (b.um("SELECT 1 AS sim FROM faturas WHERE contaId = ? AND substr(vencimento, 1, 7) = ? AND id IS NOT ?", contaId, vencimento.slice(0, 7), id)) recusar('Este cartão já tem uma fatura com vencimento nesse mês. Toque nela para mudar o valor.');
+    return { contaId, vencimento, total, pago: d.paga ? total : 0, pagamentos: '[]' };
+  };
   const meta = (d) => ({ nome: texto(d.nome, 'o nome', 60), alvo: inteiro(d.alvo, 'o valor da meta', 1), guardado: inteiro(d.guardado ?? 0, 'o valor guardado', 0), prazo: diaOpcional(d.prazo, 'o prazo') });
 
   const rotas = {
@@ -96,8 +105,19 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     },
 
     'POST /api/contas': (d) => b.gravar('contas', { id: `c-${randomUUID()}`, origem: 'manual', tipo: 'BANK', nome: texto(d.nome, 'o nome', 60), saldo: inteiro(d.saldoInicial ?? 0, 'o saldo inicial') }),
-    'PATCH /api/contas/:id': (d, id) => { existe('contas', id, "AND origem = 'manual'"); b.executar('UPDATE contas SET nome = ?, saldo = ? WHERE id = ?', texto(d.nome, 'o nome', 60), inteiro(d.saldoInicial ?? 0, 'o saldo inicial'), id); },
+    'PATCH /api/contas/:id': (d, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'"); b.executar('UPDATE contas SET nome = ?, saldo = ? WHERE id = ?', texto(d.nome, 'o nome', 60), inteiro(d.saldoInicial ?? 0, 'o saldo inicial'), id); },
     'DELETE /api/contas/:id': (_, id) => { existe('contas', id, "AND origem = 'manual'"); b.executar('DELETE FROM contas WHERE id = ?', id); },
+
+    'POST /api/cartoes': (d) => b.transacao(() => {
+      const id = `k-${randomUUID()}`;
+      b.gravar('contas', { id, origem: 'manual', tipo: 'CREDIT', nome: texto(d.nome, 'o nome', 60), saldo: 0 });
+      b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, id) }); quitarManuais(b, hoje());
+    }),
+    'PATCH /api/cartoes/:id': (d, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.executar('UPDATE contas SET nome = ? WHERE id = ?', texto(d.nome, 'o nome', 60), id); },
+    'DELETE /api/cartoes/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.executar('DELETE FROM contas WHERE id = ?', id); },
+    'POST /api/faturas': (d) => { const c = existe('contas', d.contaId, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, c.id) }); quitarManuais(b, hoje()); },
+    'PATCH /api/faturas/:id': (d, id) => { const f = existe('faturas', id, "AND contaId IN (SELECT id FROM contas WHERE origem = 'manual')"); b.gravar('faturas', { id, ...fatura(d, f.contaId, id) }); quitarManuais(b, hoje()); },
+    'DELETE /api/faturas/:id': (_, id) => { existe('faturas', id, "AND contaId IN (SELECT id FROM contas WHERE origem = 'manual')"); b.executar('DELETE FROM faturas WHERE id = ?', id); },
 
     'PUT /api/orcamentos/:id': (d, id) => {
       const limite = inteiro(d.limite, 'o limite', 0);
@@ -117,6 +137,9 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       b.gravar('bens', { id, ...novo, avaliadoEm: novo.valor === antes.valor && novo.divida === antes.divida ? antes.avaliadoEm : hoje() });
     },
     'DELETE /api/bens/:id': (_, id) => { existe('bens', id); b.executar('DELETE FROM bens WHERE id = ?', id); },
+
+    'POST /api/conferidos': (d) => b.ajustar('conferidos', JSON.stringify([...new Set([...conferidos(), texto(d.chave, 'a conferência', 400)])].slice(-1000))),
+    'DELETE /api/conferidos': () => b.ajustar('conferidos', '[]'),
 
     'POST /api/regras': (d) => {
       const t = texto(d.texto, 'o texto da regra', 80);
