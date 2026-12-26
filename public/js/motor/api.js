@@ -2,7 +2,7 @@
 import { CATEGORIAS } from '../categorias.js';
 import { TIPOS_DE_BEM, conexoesRepetidas, dataValida, nomesDaCompra, normalizar } from '../nucleo.js';
 import { explicarErro } from './conversao.js';
-import { contasComSaldo, juntarConexoes, manterPagas, quitarManuais, registrarDia, sincronizar, soltarFatura } from './sincronia.js';
+import { casarTrocados, contasComSaldo, juntarConexoes, manterPagas, passarAdiante, quitarManuais, registrarDia, sincronizar, soltarFatura } from './sincronia.js';
 
 const randomUUID = () => globalThis.crypto.randomUUID();
 export class ErroHttp extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -41,8 +41,9 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     const c = credenciais();
     return {
       contas: contasComSaldo(b, hoje()),
-      transacoes: b.todos('SELECT id, contaId, origem, data, descricao, valor, moeda, status, categoriaAuto, pareada, parcela, parcelas, dataCompra, serie, categoriaUsuario, descricaoUsuario, nota, ignorada FROM transacoes WHERE sumiuEm IS NULL'),
-      faturas: b.todos('SELECT id, contaId, vencimento, fechamento, total, minimo, pago FROM faturas'),
+      transacoes: b.todos('SELECT id, contaId, origem, data, descricao, valor, moeda, status, categoriaAuto, pareada, parcela, parcelas, dataCompra, serie, categoriaUsuario, descricaoUsuario, nota, ignorada, faturaId FROM transacoes WHERE sumiuEm IS NULL'),
+      // `pagaPor`: o débito que o app achou para a fatura cadastrada à mão.
+      faturas: b.todos('SELECT id, contaId, vencimento, fechamento, total, minimo, pago, pagamentos FROM faturas').map(({ pagamentos, ...f }) => ({ ...f, pagaPor: JSON.parse(pagamentos)[0]?.id ?? null })),
       investimentos: b.todos('SELECT * FROM investimentos ORDER BY saldo DESC'),
       bens: b.todos('SELECT * FROM bens ORDER BY valor - divida DESC, nome'),
       orcamentos: b.todos('SELECT * FROM orcamentos'), metas: b.todos('SELECT * FROM metas ORDER BY prazo IS NULL, prazo, nome'),
@@ -71,6 +72,25 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     const vencimento = dia(d.vencimento, 'o vencimento'), total = inteiro(d.total, 'o valor da fatura', 1);
     if (b.um("SELECT 1 AS sim FROM faturas WHERE contaId = ? AND substr(vencimento, 1, 7) = ? AND id IS NOT ?", contaId, vencimento.slice(0, 7), id)) recusar('Este cartão já tem uma fatura com vencimento nesse mês. Toque nela para mudar o valor.');
     return { contaId, vencimento, total, pago: d.paga ? total : 0, pagamentos: '[]' };
+  };
+  /** Troca o valor, o vencimento ou o "já está paga" de uma fatura, sem perder a ligação com o débito que a quitou. */
+  const mudarFatura = (f, d) => {
+    const nova = fatura(d, f.contaId, f.id), elo = JSON.parse(f.pagamentos)[0];
+    // Desmarcou "Já está paga": o débito que o app tinha achado não é o desta fatura, e ele não tenta de novo com o mesmo.
+    const recusado = d.paga ? null : elo?.id ?? f.recusado;
+    if (elo && d.paga && nova.total === f.total) nova.pagamentos = f.pagamentos; else soltarFatura(b, f);
+    b.gravar('faturas', { id: f.id, ...nova, recusado });
+  };
+  const criarCartao = (nome) => { const id = `k-${randomUUID()}`; b.gravar('contas', { id, origem: 'manual', tipo: 'CREDIT', nome: texto(nome, 'o nome', 60), saldo: 0 }); return id; };
+  const CARTAO_A_MAO = "AND origem = 'manual' AND tipo = 'CREDIT'";
+  /** Uma compra lida do arquivo da fatura. `auto` é o palpite do app; `categoriaId`, o que você escolheu na conferência. */
+  const compraLida = (i, contaId, faturaId) => {
+    const data = dia(i.data, 'a data da compra'), parcelado = i.parcelas != null;
+    return {
+      id: `f-${randomUUID()}`, contaId, faturaId, origem: 'arquivo', data, dataOrigem: data, dataCompra: diaOpcional(i.dataCompra, 'a data da compra'), descricao: texto(i.descricao, 'a descrição', 200),
+      valor: inteiro(i.valor, 'o valor') || recusar('O valor não pode ser zero.'), moeda: 'BRL', status: 'POSTED', categoriaAuto: categoria(i.auto), categoriaUsuario: i.categoriaId == null ? null : categoria(i.categoriaId),
+      descricaoUsuario: null, nota: null, ignorada: 0, serie: null, parcela: parcelado ? inteiro(i.parcela, 'a parcela', 1, 120) : null, parcelas: parcelado ? inteiro(i.parcelas, 'as parcelas', 1, 120) : null,
+    };
   };
   const meta = (d) => ({ nome: texto(d.nome, 'o nome', 60), alvo: inteiro(d.alvo, 'o valor da meta', 1), guardado: inteiro(d.guardado ?? 0, 'o valor guardado', 0), prazo: diaOpcional(d.prazo, 'o prazo') });
 
@@ -103,7 +123,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       });
     },
     'DELETE /api/lancamentos/:id': (d, id) => {
-      const t = existe('transacoes', id, "AND origem = 'manual'");
+      const t = existe('transacoes', id, "AND origem IN ('manual', 'arquivo')");
       if (d.proximas && t.serie) b.executar('DELETE FROM transacoes WHERE serie = ? AND data >= ?', t.serie, t.data);
       else b.executar('DELETE FROM transacoes WHERE id = ?', id);
       quitarManuais(b, hoje());
@@ -114,21 +134,34 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     'DELETE /api/contas/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'"); b.transacao(() => { manterPagas(b, [id]); b.executar('DELETE FROM contas WHERE id = ?', id); }); },
 
     'POST /api/cartoes': (d) => b.transacao(() => {
-      const id = `k-${randomUUID()}`;
-      b.gravar('contas', { id, origem: 'manual', tipo: 'CREDIT', nome: texto(d.nome, 'o nome', 60), saldo: 0 });
+      const id = criarCartao(d.nome);
       b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, id) }); quitarManuais(b, hoje());
     }),
-    'PATCH /api/cartoes/:id': (d, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.executar('UPDATE contas SET nome = ? WHERE id = ?', texto(d.nome, 'o nome', 60), id); },
-    'DELETE /api/cartoes/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.transacao(() => { for (const f of b.todos('SELECT * FROM faturas WHERE contaId = ?', id)) soltarFatura(b, f); b.executar('DELETE FROM contas WHERE id = ?', id); quitarManuais(b, hoje()); }); },
-    'POST /api/faturas': (d) => { const c = existe('contas', d.contaId, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, c.id) }); quitarManuais(b, hoje()); },
+    'PATCH /api/cartoes/:id': (d, id) => { existe('contas', id, CARTAO_A_MAO); b.executar('UPDATE contas SET nome = ? WHERE id = ?', texto(d.nome, 'o nome', 60), id); },
+    'DELETE /api/cartoes/:id': (_, id) => { existe('contas', id, CARTAO_A_MAO); b.transacao(() => { for (const f of b.todos('SELECT * FROM faturas WHERE contaId = ?', id)) soltarFatura(b, f); b.executar('DELETE FROM contas WHERE id = ?', id); quitarManuais(b, hoje()); }); },
+    'POST /api/faturas': (d) => { const c = existe('contas', d.contaId, CARTAO_A_MAO); b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, c.id) }); quitarManuais(b, hoje()); },
     'PATCH /api/faturas/:id': (d, id) => b.transacao(() => {
       quitarManuais(b, hoje());
-      const f = existe('faturas', id, MANUAL), nova = fatura(d, f.contaId, id), elo = JSON.parse(f.pagamentos)[0];
-      // Desmarcou "Já está paga": o débito que o app tinha achado não é o desta fatura, e ele não tenta de novo com o mesmo.
-      const recusado = d.paga ? null : elo?.id ?? f.recusado;
-      if (elo && d.paga && nova.total === f.total) nova.pagamentos = f.pagamentos; else soltarFatura(b, f);
-      b.gravar('faturas', { id, ...nova, recusado }); quitarManuais(b, hoje());
+      mudarFatura(existe('faturas', id, MANUAL), d); quitarManuais(b, hoje());
     }),
+    // Fatura lida de um arquivo: cartão, fatura e compras entram juntos, ou nada entra.
+    'POST /api/faturalida': (d) => {
+      if (!Array.isArray(d.itens) || !d.itens.length) recusar('Marque pelo menos uma compra.');
+      if (d.itens.length > 1000) recusar('São compras demais para uma fatura só. O limite é 1.000.');
+      b.transacao(() => {
+        const contaId = d.contaId ? existe('contas', d.contaId, CARTAO_A_MAO).id : criarCartao(d.nome);
+        quitarManuais(b, hoje());
+        const antes = b.um('SELECT * FROM faturas WHERE contaId = ? AND substr(vencimento, 1, 7) = ?', contaId, dia(d.vencimento, 'o vencimento').slice(0, 7)), id = antes?.id ?? `f-${randomUUID()}`;
+        if (antes) mudarFatura(antes, d); else b.gravar('faturas', { id, ...fatura(d, contaId) });
+        // Ler de novo a mesma fatura troca as compras dela, e o que você editou passa para as novas.
+        const velhas = b.todos('SELECT * FROM transacoes WHERE faturaId = ?', id), novas = d.itens.map((i) => compraLida(i, contaId, id)), pares = casarTrocados(velhas, novas, 3);
+        for (const [a, x] of pares) Object.assign(x, { descricaoUsuario: a.descricaoUsuario, nota: a.nota, ignorada: a.ignorada });
+        for (const x of novas) b.gravar('transacoes', x);
+        // A categoria é sempre a que apareceu na conferência; daqui em diante, passa adiante só o que você já conferiu no Suporte.
+        passarAdiante(b, pares.map(([a, x]) => [{ id: a.id }, x])); for (const a of velhas) b.executar('DELETE FROM transacoes WHERE id = ?', a.id);
+        quitarManuais(b, hoje());
+      });
+    },
     'DELETE /api/faturas/:id': (_, id) => b.transacao(() => { soltarFatura(b, existe('faturas', id, MANUAL)); b.executar('DELETE FROM faturas WHERE id = ?', id); quitarManuais(b, hoje()); }),
 
     'PUT /api/orcamentos/:id': (d, id) => {
@@ -141,6 +174,16 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
 
     'POST /api/investimentos': (d) => b.gravar('investimentos', { id: `i-${randomUUID()}`, origem: 'manual', ...posicao(d) }),
     'PATCH /api/investimentos/:id': (d, id) => { existe('investimentos', id, "AND origem = 'manual'"); b.gravar('investimentos', { id, origem: 'manual', ...posicao(d) }); },
+    // Posições lidas de um arquivo: as novas entram, as que você já tinha mudam de valor, e saem as que você marcou.
+    'POST /api/posicoes': (d) => {
+      const itens = d.itens ?? [], sair = d.excluir ?? [];
+      if (!Array.isArray(itens) || !Array.isArray(sair) || !(itens.length + sair.length)) recusar('Marque pelo menos um investimento.');
+      if (itens.length + sair.length > 1000) recusar('São investimentos demais de uma vez. O limite é 1.000.');
+      b.transacao(() => {
+        for (const i of itens) b.gravar('investimentos', { id: i.id ? existe('investimentos', i.id, "AND origem = 'manual'").id : `i-${randomUUID()}`, origem: 'manual', ...posicao(i) });
+        for (const id of sair) { existe('investimentos', id, "AND origem = 'manual'"); b.executar('DELETE FROM investimentos WHERE id = ?', id); }
+      });
+    },
     'DELETE /api/investimentos/:id': (_, id) => { existe('investimentos', id, "AND origem = 'manual'"); b.executar('DELETE FROM investimentos WHERE id = ?', id); },
 
     'POST /api/bens': (d) => b.gravar('bens', { id: `b-${randomUUID()}`, ...bem(d), avaliadoEm: hoje() }),

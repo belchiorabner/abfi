@@ -52,6 +52,9 @@ export function gerarSerie({ data, valor, descricao, ...resto }, modo, n) {
 /* ---------- pagamento de fatura, pelo texto ---------- */
 const PAGA_CARTAO = /\b(pagamento|pagto|pgto|pag|debito aut\w*|deb aut\w*)\b.*\b(cartao|cartoes)\b|\bfatura\b.*\bcartao\b|\bcartao\b.*\bfatura\b/;
 export const dizPagarCartao = (descricao) => { const t = normalizar(descricao); return PAGA_CARTAO.test(t) && !/cartao (de )?deb/.test(t); };
+const RECEBIDO_NO_CARTAO = /\b(pagamento|pagto|pgto)\b.*\b(recebido|efetuado|fatura|cartao|debito automatico)\b|^(pagamento|pagto|pgto)$/;
+/** No extrato do cartão: é a fatura sendo paga? */
+export const dizPagamentoNoCartao = (descricao) => RECEBIDO_NO_CARTAO.test(normalizar(descricao));
 export const dizEstorno = (descricao) => /\b(estorn\w*|devoluc\w*|devolvid\w*|reembols\w*|cancelad\w*|cancelamento|cashback)\b/.test(normalizar(descricao));
 
 /* ---------- parcelas da mesma compra ---------- */
@@ -108,16 +111,20 @@ export function preparar(estado) {
   const contas = new Map(estado.contas.map((c) => [c.id, c]));
   const pelaRegra = lerRegras(estado.regras);
   const compras = agruparCompras(estado.transacoes);
+  // Fatura lida de um arquivo: as compras dela já estão no app, então o débito que a pagou deixa de contar nas categorias.
+  const lidas = new Set(estado.transacoes.map((t) => t.faturaId).filter(Boolean)), pagou = new Map(estado.faturas.filter((f) => f.pagaPor && lidas.has(f.id)).map((f) => [f.pagaPor, f]));
   const lancamentos = estado.transacoes.map((t) => {
     // Parcela que chegou do banco depois de você renomear a compra: herda o nome.
-    const compra = compras.get(t.id), renomeada = !t.descricaoUsuario && t.origem === 'pluggy' && compra?.findLast((x) => x.t.descricaoUsuario);
+    const compra = compras.get(t.id), renomeada = !t.descricaoUsuario && t.origem !== 'manual' && compra?.findLast((x) => x.t.descricaoUsuario);
     const descricaoUsuario = renomeada ? nomeNaParcela(renomeada.t.descricaoUsuario, renomeada.p, compra.find((x) => x.t === t).p) : t.descricaoUsuario;
-    const id = t.categoriaUsuario ?? pelaRegra(t.descricao) ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
+    const conta = contas.get(t.contaId), vale = !t.ignorada && t.moeda === 'BRL', cartao = conta?.tipo === 'CREDIT', faturaPaga = pagou.get(t.id) ?? null;
+    // No cartão, o que aumenta a fatura é compra, mesmo que o banco a classifique como pagamento.
+    const engano = cartao && t.valor < 0 && t.categoriaAuto === 'pagamento-cartao' && !dizPagamentoNoCartao(t.descricao);
+    const escolhida = t.categoriaUsuario ?? pelaRegra(t.descricao) ?? (t.pareada ? 'pagamento-cartao' : engano ? 'outros' : t.categoriaAuto), id = faturaPaga && escolhida === 'cartao-externo' ? 'pagamento-cartao' : escolhida;
     const categoria = categorias.get(id) ?? categorias.get('outros');
     const natureza = categoria.tipo === 'misto' ? (t.valor < 0 ? 'despesa' : 'receita') : categoria.tipo;
-    const conta = contas.get(t.contaId), vale = !t.ignorada && t.moeda === 'BRL', cartao = conta?.tipo === 'CREDIT';
     return {
-      ...t, descricaoUsuario, categoria, natureza, conta, titulo: descricaoUsuario || t.descricao, emParcelas: Boolean(compra),
+      ...t, descricaoUsuario, categoria, natureza, conta, titulo: descricaoUsuario || t.descricao, emParcelas: Boolean(compra), faturaPaga, engano,
       contabiliza: vale && natureza !== 'neutro', // é gasto ou ganho: vai para as categorias e os limites, na data da compra
       naConta: vale && !cartao && (natureza !== 'neutro' || categoria.id === 'pagamento-cartao'), // mexeu no dinheiro: vai para Entrou e Saiu
       compraNoCartao: vale && cartao && natureza !== 'neutro', // entra no Saiu depois, dentro da fatura paga
@@ -266,7 +273,7 @@ const CLASSES = {
   TREASURY: 'Tesouro Direto', CDB: 'Renda fixa bancária', LCI: 'Renda fixa bancária', LCA: 'Renda fixa bancária', LC: 'Renda fixa bancária',
   CRI: 'Crédito privado', CRA: 'Crédito privado', DEBENTURES: 'Crédito privado', CORPORATE_DEBT: 'Crédito privado',
   STOCK: 'Ações', REAL_ESTATE_FUND: 'Fundos imobiliários', ETF: 'ETFs e BDRs', BDR: 'ETFs e BDRs',
-  OPTION: 'Derivativos', DERIVATIVES: 'Derivativos', RETIREMENT: 'Previdência', STRUCTURED_NOTE: 'COE', CRIPTO: 'Cripto',
+  MUTUAL_FUND: 'Fundos', OPTION: 'Derivativos', DERIVATIVES: 'Derivativos', RETIREMENT: 'Previdência', STRUCTURED_NOTE: 'COE', CRIPTO: 'Cripto',
 };
 const POR_TIPO = { MUTUAL_FUND: 'Fundos', FIXED_INCOME: 'Renda fixa', EQUITY: 'Renda variável', ETF: 'ETFs e BDRs', COE: 'COE', SECURITY: 'Previdência' };
 export const classeDe = (i) => CLASSES[i.subtipo] ?? POR_TIPO[i.tipo] ?? 'Outros';

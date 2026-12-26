@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS transacoes (
   data TEXT NOT NULL, dataOrigem TEXT NOT NULL, descricao TEXT NOT NULL, valor INTEGER NOT NULL, moeda TEXT NOT NULL DEFAULT 'BRL',
   status TEXT NOT NULL DEFAULT 'POSTED', categoriaAuto TEXT, pareada INTEGER NOT NULL DEFAULT 0,
   parcela INTEGER, parcelas INTEGER, dataCompra TEXT, serie TEXT,
-  categoriaUsuario TEXT, descricaoUsuario TEXT, nota TEXT, ignorada INTEGER NOT NULL DEFAULT 0, sumiuEm TEXT);
+  categoriaUsuario TEXT, descricaoUsuario TEXT, nota TEXT, ignorada INTEGER NOT NULL DEFAULT 0, sumiuEm TEXT, faturaId TEXT REFERENCES faturas(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS transacoesPorConta ON transacoes (contaId, dataOrigem);
 CREATE TABLE IF NOT EXISTS faturas (
   id TEXT PRIMARY KEY, contaId TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
@@ -39,6 +39,7 @@ const NOVAS = [
   ['historico', 'bens', 'INTEGER NOT NULL DEFAULT 0'],
   ['contas', 'lidaEm', 'TEXT'], // última leitura completa do extrato
   ['transacoes', 'sumiuEm', 'TEXT'], // o banco deixou de mandar: sai das telas, mas volta inteiro se reaparecer
+  ['transacoes', 'faturaId', 'TEXT REFERENCES faturas(id) ON DELETE CASCADE'], // compra lida do arquivo desta fatura
   ['faturas', 'recusado', 'TEXT'], // débito que você disse não ser o pagamento desta fatura
 ];
 

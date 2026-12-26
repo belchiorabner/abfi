@@ -96,7 +96,7 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 #recado { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); translate: -50% 0; background: var(--tinta); color: var(--fundo); padding: 12px 18px; font-weight: 550; max-width: calc(100vw - 32px); z-index: 20; } #recado:empty { display: none; }
 #acesso { min-height: 100vh; min-height: 100dvh; display: grid; align-content: center; justify-items: center; padding: 32px 20px; } #acesso > div { width: min(400px, 100%); } #acesso .marca { font-size: clamp(56px, 15vw, 84px); padding: 0 0 12px; line-height: 1; letter-spacing: -.025em; } #acesso form { display: grid; gap: 14px; margin-top: 30px; }
 
-@media (max-width: 1020px) { .duas, .heroi { grid-template-columns: minmax(0, 1fr); } .heroi .pilha { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; border-top: 1px solid var(--linha); } .heroi .pilha > div, .heroi .pilha > div:last-child { border: 0; padding: 14px 0 0; } .heroi .pilha dd { font-size: clamp(16px, 3.6vw, 22px); white-space: nowrap; } .heroi .pilha p { grid-column: 1 / -1; } .filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filtros label:first-child { grid-column: 1 / -1; } }
+@media (max-width: 1020px) { .duas, .heroi { grid-template-columns: minmax(0, 1fr); } .heroi .pilha { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; border-top: 1px solid var(--linha); } .heroi .pilha > div, .heroi .pilha > div:last-child { border: 0; padding: 14px 0 0; } .heroi .pilha dd { font-size: clamp(16px, 3.6vw, 22px); white-space: nowrap; } .filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filtros label:first-child { grid-column: 1 / -1; } }
 @media (max-width: 760px) {
   #casca { display: block; } header { padding-block: max(18px, env(safe-area-inset-top)) 14px; min-height: 0; } main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   #menu { position: fixed; inset: auto 0 0; z-index: 10; height: auto; flex-direction: row; padding: 0 0 env(safe-area-inset-bottom); background: var(--fundo); border: 0; border-top: 1px solid var(--linha); } #menu .marca { display: none; } #menu .rodape { margin: 0; }
@@ -119,3 +119,16 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 .no-cartao .valor, .pela-compra .fatura-paga .valor { color: var(--suave); font-weight: 450; } .pela-compra .no-cartao .valor { color: inherit; font-weight: 600; }
 .dia { gap: 14px; } .dia > span:last-child { text-align: right; } .dia small { display: block; font-size: 13px; }
 .ressalva { border-left: 3px solid var(--tinta); padding-left: 14px; margin: 0 0 24px; display: grid; gap: 12px; } .ressalva > div { display: flex; justify-content: space-between; gap: 16px; } .ressalva dt { font-size: 15px; } .ressalva small { display: block; font-size: 13px; color: var(--suave); } .ressalva dd { flex: none; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; } .aviso-mes { margin: -10px 0 24px; } .abaixo { margin: -10px 0 18px; }
+
+/* mais de uma informação no mesmo item de uma lista de definições */
+.trio dd.extra, .pilha dd.extra { font-size: 14px; font-weight: 400; font-stretch: 100%; letter-spacing: 0; white-space: normal; color: var(--suave); } dd.extra .elo { color: var(--tinta); }
+.dia { font-stretch: 100%; line-height: 1.45; }
+
+.dois { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* conferência do que foi lido de um arquivo */
+.lida { display: grid; grid-template-columns: 22px minmax(0, 1fr) 108px; gap: 4px 10px; align-items: center; padding: 12px 0; } .lida input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--tinta); } .lida .nome { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.lida input.quanto { min-height: 38px; padding: 4px 8px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; } .lida .sub { grid-column: 2 / -1; font-size: 14px; color: var(--suave); } .lida .porque { color: var(--tinta); font-weight: 550; } .lida .porque::before { content: '· '; }
+.lida select { grid-column: 2 / -1; min-height: 40px; padding-block: 6px; } .lida:has(> input[type=checkbox]:not(:checked)) :is(.nome, .quanto, select) { color: var(--suave); font-weight: 400; }
+.soma { display: grid; gap: 6px; font-size: 15px; } .soma:empty { display: none; }
+.longo > h2:focus { outline: none; } .longo > .acoes { position: sticky; bottom: 0; background: var(--fundo); border-top: 1px solid var(--linha); margin: 0 -24px -24px; padding: 14px 24px calc(14px + env(safe-area-inset-bottom)); } .longo > .erro { scroll-margin-bottom: 90px; }

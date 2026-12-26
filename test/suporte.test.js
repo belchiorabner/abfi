@@ -87,7 +87,7 @@ test('OFX e CSV', async () => {
   assert.deepEqual(resumo(lerCsv('Data de Compra;Descrição;Parcela;Valor (em US$);Valor (em R$)\n01/12/2026;Curso;3/12;0;45,00', { hoje: HOJE })), [['2026-12-01', 'Curso', 4500, '3/12']]);
   const ler = (nome, corpo) => lerDocumento(new File([corpo], nome), { cartao: false, hoje: HOJE });
   assert.equal((await ler('a.ofx', ofx)).formato, 'ofx');
-  await assert.rejects(ler('a.xlsx', 'PK\x03\x04xxxx'), /Excel/); await assert.rejects(ler('a.txt', 'nada aqui'), /Não reconheci/); await assert.rejects(ler('a.csv', ''), /Escolha o arquivo/);
+  await assert.rejects(ler('a.xlsx', 'PK\x03\x04xxxx'), /planilha está danificada/); await assert.rejects(ler('a.xls', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 1])), /formato antigo do Excel/); await assert.rejects(ler('a.txt', 'nada aqui'), /Não reconheci/); await assert.rejects(ler('a.csv', ''), /Escolha o arquivo/);
   assert.match((await ler('a.csv', new Uint8Array([...new TextEncoder().encode('Data;Descri'), 0xe7, 0xe3, ...new TextEncoder().encode('o;Valor\n01/12/2026;P'), 0xe3, ...new TextEncoder().encode('o;-5,00')]))).itens[0].descricao, /Pão/);
 });
 test('comparação na conta errada é avisada, e o que é anterior aos dados do app não vira falta', () => {
@@ -100,4 +100,13 @@ test('comparação na conta errada é avisada, e o que é anterior aos dados do 
 test('pedaços do PDF viram linhas, com tabulação entre colunas', () => {
   const p = (str, x, y, width) => ({ str, width, transform: [9, 0, 0, 9, x, y] });
   assert.deepEqual(emLinhas([p('150,00', 200, 700.4, 30), p('28/11', 20, 700, 22), p('MERCADO', 60, 700, 45), p('LUME', 107.5, 700, 20), p('Total', 20, 680, 20)]), ['28/11\tMERCADO LUME\t150,00', 'Total']);
+});
+test('compra que o banco chama de pagamento de fatura continua sendo gasto', () => {
+  // Valor que aumenta a fatura é compra. Só o que diminui, ou diz ser pagamento, é pagamento.
+  const e = com([t('visa', '2026-12-05', -25000, 'LOJA DE MOVEIS SUL', 'pagamento-cartao'), t('visa', '2026-12-06', -7000, 'PAGAMENTO DE FATURA', 'pagamento-cartao'), t('visa', '2026-12-07', 30000, 'PAGAMENTO RECEBIDO', 'pagamento-cartao')]);
+  const [recebido, desfeito, compra] = e.lancamentos;
+  assert.deepEqual([compra.categoria.id, compra.contabiliza, compra.compraNoCartao], ['outros', true, true]); assert.deepEqual([desfeito.categoria.id, recebido.categoria.id], ['pagamento-cartao', 'pagamento-cartao']);
+  assert.deepEqual(despesasPorCategoria(e.lancamentos, '2026-12', HOJE).map((x) => [x.categoria.id, x.total]), [['outros', 25000]]);
+  assert.match(explicar(compra, e, HOJE).detalhes.join(' '), /O banco classificou como pagamento de fatura. Mas ele aumenta a fatura/);
+  const escolhida = com([t('visa', '2026-12-05', -25000, 'LOJA', 'pagamento-cartao', { categoriaUsuario: 'pagamento-cartao' })]).lancamentos[0]; assert.equal(escolhida.categoria.id, 'pagamento-cartao'); // a sua escolha vale mais
 });
