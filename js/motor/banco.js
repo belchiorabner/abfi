@@ -9,17 +9,17 @@ CREATE TABLE IF NOT EXISTS contas (
   id TEXT PRIMARY KEY, origem TEXT NOT NULL, conexaoId TEXT REFERENCES conexoes(id) ON DELETE CASCADE,
   tipo TEXT NOT NULL, subtipo TEXT, nome TEXT NOT NULL, final TEXT, instituicao TEXT, moeda TEXT NOT NULL DEFAULT 'BRL',
   saldo INTEGER NOT NULL DEFAULT 0, ativa INTEGER NOT NULL DEFAULT 1,
-  limite INTEGER, limiteDisponivel INTEGER, fechamento TEXT, vencimento TEXT, aplicacaoAutomatica INTEGER);
+  limite INTEGER, limiteDisponivel INTEGER, fechamento TEXT, vencimento TEXT, aplicacaoAutomatica INTEGER, lidaEm TEXT);
 CREATE TABLE IF NOT EXISTS transacoes (
   id TEXT PRIMARY KEY, contaId TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE, origem TEXT NOT NULL,
   data TEXT NOT NULL, dataOrigem TEXT NOT NULL, descricao TEXT NOT NULL, valor INTEGER NOT NULL, moeda TEXT NOT NULL DEFAULT 'BRL',
   status TEXT NOT NULL DEFAULT 'POSTED', categoriaAuto TEXT, pareada INTEGER NOT NULL DEFAULT 0,
   parcela INTEGER, parcelas INTEGER, dataCompra TEXT, serie TEXT,
-  categoriaUsuario TEXT, descricaoUsuario TEXT, nota TEXT, ignorada INTEGER NOT NULL DEFAULT 0);
+  categoriaUsuario TEXT, descricaoUsuario TEXT, nota TEXT, ignorada INTEGER NOT NULL DEFAULT 0, sumiuEm TEXT);
 CREATE INDEX IF NOT EXISTS transacoesPorConta ON transacoes (contaId, dataOrigem);
 CREATE TABLE IF NOT EXISTS faturas (
   id TEXT PRIMARY KEY, contaId TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
-  vencimento TEXT NOT NULL, fechamento TEXT, total INTEGER NOT NULL, minimo INTEGER, pago INTEGER NOT NULL DEFAULT 0, pagamentos TEXT NOT NULL DEFAULT '[]');
+  vencimento TEXT NOT NULL, fechamento TEXT, total INTEGER NOT NULL, minimo INTEGER, pago INTEGER NOT NULL DEFAULT 0, pagamentos TEXT NOT NULL DEFAULT '[]', recusado TEXT);
 CREATE TABLE IF NOT EXISTS investimentos (
   id TEXT PRIMARY KEY, origem TEXT NOT NULL, conexaoId TEXT REFERENCES conexoes(id) ON DELETE CASCADE,
   nome TEXT NOT NULL, tipo TEXT, subtipo TEXT, instituicao TEXT, moeda TEXT NOT NULL DEFAULT 'BRL',
@@ -34,12 +34,19 @@ CREATE TABLE IF NOT EXISTS categorias (id TEXT PRIMARY KEY, nome TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS historico (data TEXT PRIMARY KEY, contas INTEGER NOT NULL, cartoes INTEGER NOT NULL, investimentos INTEGER NOT NULL, bens INTEGER NOT NULL DEFAULT 0);
 `;
 
+/** Colunas que não existiam nas primeiras versões: bancos e backups antigos ganham a coluna ao abrir. */
+const NOVAS = [
+  ['historico', 'bens', 'INTEGER NOT NULL DEFAULT 0'],
+  ['contas', 'lidaEm', 'TEXT'], // última leitura completa do extrato
+  ['transacoes', 'sumiuEm', 'TEXT'], // o banco deixou de mandar: sai das telas, mas volta inteiro se reaparecer
+  ['faturas', 'recusado', 'TEXT'], // débito que você disse não ser o pagamento desta fatura
+];
+
 /** `motor`: { exec(sql), todos(sql, p), um(sql, p), executar(sql, p) }. */
 export function criarBanco(motor) {
   motor.exec('PRAGMA foreign_keys = ON;');
   motor.exec(ESQUEMA);
-  // Bancos e backups criados antes da versão 1.3 não têm a coluna dos bens.
-  if (!motor.um("SELECT 1 AS sim FROM pragma_table_info('historico') WHERE name = 'bens'", [])) motor.exec('ALTER TABLE historico ADD COLUMN bens INTEGER NOT NULL DEFAULT 0');
+  for (const [tabela, coluna, tipo] of NOVAS) if (!motor.um('SELECT 1 AS sim FROM pragma_table_info(?) WHERE name = ?', [tabela, coluna])) motor.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${tipo}`);
   const b = {
     todos: (sql, ...p) => motor.todos(sql, p),
     um: (sql, ...p) => motor.um(sql, p),

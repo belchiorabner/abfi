@@ -49,6 +49,11 @@ export function gerarSerie({ data, valor, descricao, ...resto }, modo, n) {
   }));
 }
 
+/* ---------- pagamento de fatura, pelo texto ---------- */
+const PAGA_CARTAO = /\b(pagamento|pagto|pgto|pag|debito aut\w*|deb aut\w*)\b.*\b(cartao|cartoes)\b|\bfatura\b.*\bcartao\b|\bcartao\b.*\bfatura\b/;
+export const dizPagarCartao = (descricao) => { const t = normalizar(descricao); return PAGA_CARTAO.test(t) && !/cartao (de )?deb/.test(t); };
+export const dizEstorno = (descricao) => /\b(estorn\w*|devoluc\w*|devolvid\w*|reembols\w*|cancelad\w*|cancelamento|cashback)\b/.test(normalizar(descricao));
+
 /* ---------- parcelas da mesma compra ---------- */
 // O banco manda cada parcela como um lançamento solto. Para o nome valer na compra inteira, é preciso reconhecer as irmãs.
 const NO_FIM = /(\d{1,2})(\s*(?:\/|de)\s*)(\d{1,2})\s*$/i;
@@ -92,19 +97,22 @@ export function nomesDaCompra(transacoes, id, nome) {
   return compra.filter((x) => x !== esta).map((x) => ({ id: x.t.id, nome: nome && nomeNaParcela(nome, esta.p, x.p), descricao: x.t.descricao }));
 }
 
+/** Com mais de uma regra possível, vale a de texto mais longo: "Uber Eats" ganha de "Uber". Devolve a categoria ou undefined. */
+export function lerRegras(regras) {
+  const lista = regras.map((r) => ({ id: r.categoriaId, alvo: normalizar(r.texto) })).sort((a, b) => b.alvo.length - a.alvo.length);
+  return (descricao) => { const texto = normalizar(descricao); return lista.find((r) => texto.includes(r.alvo))?.id; };
+}
 /** Junta categoria efetiva e conta em cada lançamento. Ordem: escolha sua > regra > automática. */
 export function preparar(estado) {
   const categorias = new Map([...CATEGORIAS, ...estado.categorias].map((c) => [c.id, c]));
   const contas = new Map(estado.contas.map((c) => [c.id, c]));
-  const regras = estado.regras.map((r) => ({ ...r, alvo: normalizar(r.texto) }));
+  const pelaRegra = lerRegras(estado.regras);
   const compras = agruparCompras(estado.transacoes);
   const lancamentos = estado.transacoes.map((t) => {
     // Parcela que chegou do banco depois de você renomear a compra: herda o nome.
     const compra = compras.get(t.id), renomeada = !t.descricaoUsuario && t.origem === 'pluggy' && compra?.findLast((x) => x.t.descricaoUsuario);
     const descricaoUsuario = renomeada ? nomeNaParcela(renomeada.t.descricaoUsuario, renomeada.p, compra.find((x) => x.t === t).p) : t.descricaoUsuario;
-    const texto = normalizar(t.descricao);
-    const id = t.categoriaUsuario ?? regras.find((r) => texto.includes(r.alvo))?.categoriaId
-      ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
+    const id = t.categoriaUsuario ?? pelaRegra(t.descricao) ?? (t.pareada ? 'pagamento-cartao' : t.categoriaAuto);
     const categoria = categorias.get(id) ?? categorias.get('outros');
     const natureza = categoria.tipo === 'misto' ? (t.valor < 0 ? 'despesa' : 'receita') : categoria.tipo;
     const conta = contas.get(t.contaId), vale = !t.ignorada && t.moeda === 'BRL', cartao = conta?.tipo === 'CREDIT';
@@ -137,6 +145,12 @@ export const resumirCompras = (lista) => entrouSaiu(lista.filter((l) => l.contab
 export function resumoDoMes(lancamentos, mes, hoje) {
   const doMes = lancamentos.filter((l) => mesDe(l.data) === mes);
   return { ...resumir(doMes.filter((l) => l.data <= hoje)), previsto: resumir(doMes.filter((l) => l.data > hoje)) };
+}
+/** O que ficou fora das somas por estar em outra moeda: [{ moeda, quantos, valor }]. */
+export function emOutraMoeda(lista) {
+  const mapa = new Map();
+  for (const l of lista) if (l.moeda !== 'BRL' && !l.ignorada && l.natureza !== 'neutro') { const x = mapa.get(l.moeda) ?? { moeda: l.moeda, quantos: 0, valor: 0 }; x.quantos++; x.valor += l.valor; mapa.set(l.moeda, x); }
+  return [...mapa.values()];
 }
 export function serieMensal(lancamentos, ate, n, hoje) {
   return Array.from({ length: n }, (_, i) => {
@@ -194,19 +208,23 @@ export function acompanharMeta(meta, hoje) {
 /* ---------- cartões ---------- */
 export function resumoDoCartao(conta, estado, hoje) {
   const manual = conta.origem === 'manual', creditos = estado.lancamentos.filter((l) => l.contaId === conta.id && l.valor > 0 && !l.ignorada && l.categoria.id === 'pagamento-cartao' && l.data <= hoje);
+  const debitos = manual ? [] : estado.lancamentos.filter((l) => l.conta?.tipo === 'BANK' && l.valor < 0 && !l.ignorada && (l.categoria.id === 'pagamento-cartao' || dizPagarCartao(l.descricao)) && l.data <= hoje);
   const ordem = estado.faturas.filter((f) => f.contaId === conta.id).sort((a, b) => (a.vencimento < b.vencimento ? 1 : -1)), fechou = (f) => f.fechamento ?? somarDias(f.vencimento, -12);
   // Nem todo banco lista os pagamentos dentro da fatura: os créditos que chegaram ao cartão depois do fechamento também valem.
   const faturas = ordem.map((f, i) => {
-    const fim = [somarDias(f.vencimento, 15), ...(i ? [fechou(ordem[i - 1])] : [])].sort()[0], pago = Math.max(f.pago, manual ? 0 : soma(creditos.filter((l) => l.data > fechou(f) && l.data <= fim), (l) => l.valor));
+    const fim = [somarDias(f.vencimento, 15), ...(i ? [fechou(ordem[i - 1])] : [])].sort()[0], noPrazo = (l) => l.data > fechou(f) && l.data <= fim;
+    const pago = Math.max(f.pago, manual ? 0 : soma(creditos.filter(noPrazo), (l) => l.valor), debitos.some((l) => -l.valor === f.total && noPrazo(l)) || estado.conferidos?.includes(`paga:${f.id}`) ? f.total : 0);
     return { ...f, pago, quitada: pago >= f.total, falta: Math.max(0, f.total - pago) };
   });
+  // No cartão conectado, só a última fatura pode estar vencida: quando a seguinte fecha, o que faltou já está dentro dela.
+  const vencida = (f, i) => !f.quitada && f.vencimento < hoje && (manual || (i === 0 && f.falta > 100 && diasEntre(f.vencimento, hoje) <= 60));
   const fechamento = faturas.map((f) => f.fechamento).filter((d) => d && d <= hoje).sort().at(-1) ?? null;
   const compras = estado.lancamentos.filter((l) => l.contaId === conta.id && !l.ignorada && l.natureza !== 'neutro' && l.moeda === 'BRL');
   // Sem a data do último fechamento não há como estimar a fatura em aberto: melhor não mostrar do que inventar.
   const emAberto = fechamento ? -soma(compras.filter((l) => l.data > fechamento && l.data <= hoje), (l) => l.valor) || 0 : null;
   const proxima = faturas.filter((f) => f.vencimento >= hoje).at(-1) ?? null;
   return {
-    conta, faturas, fechamento, emAberto, proxima, paga: Boolean(proxima?.quitada), manual, vencidas: manual ? faturas.filter((f) => !f.quitada && f.vencimento < hoje) : [],
+    conta, faturas, fechamento, emAberto, proxima, paga: Boolean(proxima?.quitada), manual, vencidas: faturas.filter(vencida),
     vencimento: proxima?.vencimento ?? (conta.vencimento && conta.vencimento >= hoje ? conta.vencimento : null),
     parcelamentos: parcelamentos(compras, hoje),
   };
@@ -215,7 +233,7 @@ export function resumoDoCartao(conta, estado, hoje) {
 export function resumoDasFaturas(estado, hoje) {
   const meses = new Map(), somarNoMes = (data, conta, valor, estimada) => { if (!valor) return; const m = mesDe(data); meses.set(m, [...(meses.get(m) ?? []), { conta, valor, estimada }]); };
   const cartoes = estado.contas.filter((c) => c.ativa && c.tipo === 'CREDIT' && c.moeda === 'BRL').map((conta) => {
-    const r = resumoDoCartao(conta, estado, hoje), aPagar = r.manual ? r.faturas.filter((f) => !f.quitada) : r.proxima && !r.paga ? [r.proxima] : [];
+    const r = resumoDoCartao(conta, estado, hoje), aPagar = r.manual ? r.faturas.filter((f) => !f.quitada) : r.proxima && !r.paga ? [r.proxima] : r.vencidas;
     for (const f of r.faturas) somarNoMes(f.vencimento, conta, f.total, false);
     // A fatura em aberto vence um mês depois da última que fechou.
     if (r.emAberto) somarNoMes(somarMesesData(r.faturas[0].vencimento, 1), conta, r.emAberto, true);
@@ -271,7 +289,29 @@ export function resultadoInvestimentos(investimentos) {
   return { valor: soma(com, (i) => i.resultado), posicoes: com.length, de: investimentos.length };
 }
 
+/* ---------- o mesmo banco conectado duas vezes ---------- */
+/** Mesmo tipo e mesmo final. Se as duas têm bastante extrato no mesmo período, ele também precisa bater. */
+function mesmaConta(a, b, transacoes) {
+  if (a.tipo !== b.tipo || a.moeda !== b.moeda || (a.final && b.final ? a.final !== b.final : a.nome !== b.nome)) return false;
+  const de = (c) => transacoes.filter((t) => t.contaId === c.id), [x, y] = [de(a), de(b)], datas = (l) => l.map((t) => t.data).sort();
+  const [dx, dy] = [datas(x), datas(y)], inicio = [dx[0], dy[0]].sort().at(-1), fim = [dx.at(-1), dy.at(-1)].sort()[0], juntas = x.filter((t) => t.data >= inicio && t.data <= fim);
+  const chaves = new Set(y.map((t) => `${t.data}|${t.valor}`)), iguais = juntas.filter((t) => chaves.has(`${t.data}|${t.valor}`)).length;
+  return a.final && b.final ? juntas.length < 5 || iguais >= juntas.length * 0.3 : iguais >= 3;
+}
+/** Conexões do mesmo banco que trazem a mesma conta. A mais nova fica; a antiga passa o histórico para ela. */
+export function conexoesRepetidas(estado) {
+  const ordem = [...estado.conexoes].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)), contasDe = (c) => estado.contas.filter((x) => x.conexaoId === c.id), casos = [];
+  for (const [i, antiga] of ordem.entries()) for (const nova of ordem.slice(i + 1)) {
+    if (!antiga.instituicao || antiga.instituicao !== nova.instituicao) continue;
+    const pares = [];
+    for (const a of contasDe(antiga)) { const par = contasDe(nova).find((x) => !pares.some((p) => p[1] === x) && mesmaConta(a, x, estado.transacoes)); if (par) pares.push([a, par]); }
+    if (pares.length) casos.push({ antiga, nova, pares });
+  }
+  return casos;
+}
+
 /* ---------- avisos ---------- */
+export const DIAS_DE_BACKUP = 30;
 export const ESTADOS_COM_ERRO = {
   LOGIN_ERROR: 'precisa ser autorizada de novo', WAITING_USER_INPUT: 'espera uma ação sua', WAITING_USER_ACTION: 'espera uma ação sua', OUTDATED: 'falhou na última atualização',
 };
@@ -281,11 +321,16 @@ export function avisos(estado, hoje, dinheiro, dataCurta) {
   const quando = (d) => ((n) => (n === 0 ? 'hoje' : n === 1 ? 'amanhã' : `em ${n} dias`))(diasEntre(hoje, d));
   for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'CREDIT')) {
     const r = resumoDoCartao(c, estado, hoje);
-    if (r.proxima && !r.paga && diasEntre(hoje, r.proxima.vencimento) <= 7) add(true, `Fatura ${c.nome} de ${dinheiro(r.proxima.total)} vence ${quando(r.proxima.vencimento)}`, 'cartoes');
-    for (const f of r.vencidas) add(true, `Fatura ${c.nome} de ${dinheiro(f.total)} venceu em ${dataCurta(f.vencimento)}. Se já pagou, marque como paga`, 'cartoes');
+    const qual = (f) => (f.pago > 0 ? `Fatura ${c.nome}: faltam ${dinheiro(f.falta)} de ${dinheiro(f.total)}. Ela` : `Fatura ${c.nome} de ${dinheiro(f.total)}`);
+    if (r.proxima && !r.paga && diasEntre(hoje, r.proxima.vencimento) <= 7) add(true, `${qual(r.proxima)} vence ${quando(r.proxima.vencimento)}`, 'cartoes');
+    for (const f of r.vencidas) add(true, `${qual(f)} venceu em ${dataCurta(f.vencimento)}${r.manual ? '. Se já pagou, marque como paga' : ', e ainda não achei o pagamento'}`, 'cartoes');
   }
   for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'BANK' && x.saldo < 0)) add(true, `${c.nome} está negativa em ${dinheiro(-c.saldo)}`, 'resumo');
   for (const o of acompanharOrcamentos(estado, mesDe(hoje), hoje)) if (o.estourou) add(true, `${o.categoria.nome} passou ${dinheiro(-o.restante)} do limite do mês`, 'planejamento');
+  for (const { nova } of conexoesRepetidas(estado)) add(true, `${nova.instituicao} está conectado duas vezes, e os valores contam em dobro. Junte as duas conexões`, 'conexoes');
+  // Só na versão do iPhone, que guarda tudo no aparelho, existe `backupEm`.
+  if (estado.backupEm) { const dias = diasEntre(dataLocal(new Date(estado.backupEm)), hoje); if (dias >= DIAS_DE_BACKUP) add(false, `O último backup foi há ${dias} dias. Faça um novo`, 'conexoes'); }
+  else if (estado.backupEm === null && estado.historico.length > 1) add(true, 'Nenhum backup feito ainda. Se você perder o aparelho, perde os dados', 'conexoes');
   for (const x of estado.conexoes) {
     const nome = x.instituicao ?? 'Conexão';
     if (x.erro) add(true, `${nome}: ${x.erro}`, 'conexoes');
@@ -299,8 +344,8 @@ export function avisos(estado, hoje, dinheiro, dataCurta) {
 
 /* ---------- exportação ---------- */
 /** CSV para Excel em português. Texto que começa como fórmula ganha apóstrofo, para a planilha não executá-lo. */
-export function paraCsv(lancamentos) {
+export function paraCsv(lancamentos, hoje) {
   const texto = (s) => `"${String(s ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
-  const linhas = lancamentos.map((l) => [l.data.split('-').reverse().join('/'), texto(l.titulo), texto(l.categoria.nome), texto(l.conta?.nome), (l.valor / 100).toFixed(2).replace('.', ','), l.moeda, l.ignorada ? 'sim' : 'não', texto(l.nota), l.naConta ? (l.natureza === 'receita' ? 'Entrou' : 'Saiu') : l.compraNoCartao ? 'Compra no cartão' : 'Fora das somas'].join(';'));
+  const linhas = lancamentos.map((l) => [l.data.split('-').reverse().join('/'), texto(l.titulo), texto(l.categoria.nome), texto(l.conta?.nome), (l.valor / 100).toFixed(2).replace('.', ','), l.moeda, l.ignorada ? 'sim' : 'não', texto(l.nota), l.data > hoje && (l.naConta || l.compraNoCartao) ? 'Previsto' : l.naConta ? (l.natureza === 'receita' ? 'Entrou' : 'Saiu') : l.compraNoCartao ? 'Compra no cartão' : 'Fora das somas'].join(';'));
   return '\ufeff' + ['Data;Descrição;Categoria;Conta;Valor;Moeda;Ignorado;Nota;Soma em', ...linhas].join('\r\n');
 }

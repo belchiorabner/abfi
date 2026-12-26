@@ -2,7 +2,7 @@
 import { ErroHttp, criarApi } from './api.js';
 import { criarBanco, iniciar } from './banco.js';
 import { criarCliente } from './cliente.js';
-import { abrir, apagarCofre, deArquivo, derivar, fechar, guardarCofre, lerCofre, paraArquivo } from './cofre.js';
+import { abrir, apagarCofre, deArquivo, derivar, fechar, guardarCofre, lerCofre, paraArquivo, reabrir } from './cofre.js';
 import { hojeEmBrasilia } from './conversao.js';
 import { abrirMotor } from './sqlite.js';
 
@@ -31,17 +31,32 @@ async function montar(segredo, bytes) {
   } catch (e) { motor.fechar(); throw e; }
 }
 
-/** Uma gravação por vez, sempre com a versão mais nova do banco. */
+/**
+ * Uma gravação por vez, sempre com a versão mais nova do banco. Com `volta`, se a gravação falhar, a memória volta ao
+ * que está guardado antes de a fila andar: "não deu para guardar" precisa querer dizer que nada mudou.
+ */
 let fila = Promise.resolve();
-function salvar() {
+const TROCOU = 'Isto não foi guardado, porque o app foi bloqueado ou recarregado no meio. Tente de novo.';
+function salvar(volta = false) {
   const quem = aberto;
   const vez = fila.then(async () => {
-    if (aberto !== quem) return;
-    try { await guardarCofre(await fechar(quem.segredo, quem.motor.exportar())); } catch (e) { console.error(e); recusar('Não deu para guardar neste aparelho. Libere espaço e tente de novo.', 507); }
+    if (aberto !== quem) recusar(TROCOU, 409);
+    try { await guardarCofre(await fechar(quem.segredo, quem.motor.exportar())); } catch (e) { console.error(e); if (volta) await desfazer(quem); recusar('Não deu para guardar neste aparelho. Libere espaço e tente de novo.', 507); }
   });
   fila = vez.catch(() => {});
   return vez;
 }
+
+/** Fecha um banco que saiu de uso, sem atropelar uma busca que ainda esteja gravando nele. */
+const aposentar = (velho) => { velho?.api.sossegar().then(() => velho.motor.fechar()).catch(console.error); };
+async function desfazer(quem) {
+  try {
+    const guardado = await montar(quem.segredo, await reabrir(await lerCofre(), quem.segredo));
+    if (aberto === quem) { aberto = guardado; aposentar(quem); } else guardado.motor.fechar();
+  } catch (e) { console.error(e); }
+}
+/** O iPhone apaga dados de sites quando falta espaço. Este pedido o faz poupar os do app. */
+const proteger = () => { navigator.storage?.persist?.().catch(() => {}); };
 
 const ultimaFoto = () => JSON.stringify(aberto.b.um('SELECT * FROM historico ORDER BY data DESC LIMIT 1'));
 
@@ -52,22 +67,25 @@ const rotas = {
     if (await lerCofre()) recusar('A senha já foi criada.', 409);
     aberto = await montar(await derivar(senha));
     try { await salvar(); } catch (e) { aberto = null; throw e; }
-    navigator.storage?.persist?.().catch(() => {});
+    proteger();
   },
   async 'POST /api/entrar'({ senha }) {
     await garantirVez();
     const r = await abrir((await lerCofre()) ?? recusar('Crie uma senha primeiro.', 409), String(senha ?? ''));
     aberto = await montar((r ?? recusar('Senha incorreta.', 401)).segredo, r.bytes);
+    proteger();
   },
-  // A tela recarrega em seguida, e com isso a chave e os dados abertos saem da memória.
-  'POST /api/sair': async () => { await fila; aberto = null; },
+  /** Solta a chave e fecha o banco aberto na memória. */
+  'POST /api/sair': async () => { await fila; const quem = aberto; aberto = null; aposentar(quem); },
   async 'PUT /api/senha'({ atual, nova }) {
     conferirSenha(nova); await fila;
     if (!(await abrir(await lerCofre(), String(atual ?? '')))) recusar('Senha incorreta.', 401);
-    aberto.segredo = await derivar(nova);
-    await salvar();
+    const quem = aberto, antigo = quem.segredo;
+    quem.segredo = await derivar(nova);
+    // Se não der para gravar, a senha que vale continua sendo a que está no cofre.
+    try { await salvar(); } catch (e) { quem.segredo = antigo; throw e; }
   },
-  'POST /api/backup-feito': async () => { aberto.b.ajustar('backupEm', new Date().toISOString()); await salvar(); },
+  'POST /api/backup-feito': async () => { aberto.b.ajustar('backupEm', new Date().toISOString()); await salvar(true); },
   async 'GET /api/backup'() {
     await salvar();
     return { nome: `abfi-backup-${hojeEmBrasilia()}.json`, conteudo: paraArquivo(await lerCofre()) };
@@ -80,20 +98,23 @@ const rotas = {
     try { novo = await montar(r.segredo, r.bytes); } catch { recusar('Este backup está danificado.'); }
     await fila;
     const antes = aberto; aberto = novo;
-    try { await salvar(); } catch (e) { aberto = antes; throw e; }
+    try { await salvar(); } catch (e) { aberto = antes; novo.motor.fechar(); throw e; }
+    aposentar(antes); proteger();
   },
   async 'POST /api/apagar-tudo'() { await garantirVez(); await fila; aberto = null; await apagarCofre(); },
 };
 const SEM_SENHA = new Set(['GET /api/sessao', 'POST /api/primeiro-acesso', 'POST /api/entrar', 'POST /api/restaurar', 'POST /api/apagar-tudo']);
 
 export async function chamar(metodo, caminho, corpo = {}) {
-  const rota = `${metodo} ${caminho}`;
+  const rota = `${metodo} ${caminho}`, quem = aberto;
   try {
     if (!aberto && !SEM_SENHA.has(rota)) recusar('Entre com a sua senha.', 401);
     if (rotas[rota]) return (await rotas[rota](corpo)) ?? {};
     const antes = metodo === 'GET' ? ultimaFoto() : null;
-    const r = await aberto.api.atender(metodo, caminho, corpo);
-    if (antes === null || antes !== ultimaFoto()) await salvar();
+    const r = await quem.api.atender(metodo, caminho, corpo);
+    if (aberto !== quem) recusar(TROCOU, 409);
+    // Sem espaço para a foto do dia, o app ainda precisa abrir e mostrar os dados.
+    if (antes === null) await salvar(true); else if (antes !== ultimaFoto()) await salvar().catch(() => {});
     return metodo === 'GET' ? { ...r, backupEm: aberto.b.ajuste('backupEm') } : r;
   } catch (e) {
     if (e instanceof ErroHttp) throw e;
@@ -108,6 +129,6 @@ export async function atualizarSePreciso() {
   const quem = aberto, agora = Date.now();
   const velha = quem.b.todos('SELECT erro, sincronizadoEm FROM conexoes').some((c) => agora - Date.parse(c.sincronizadoEm ?? 0) > (c.erro ? HORA / 6 : 6 * HORA));
   if (!velha || !(await quem.api.rodarSincronia()) || aberto !== quem) return false;
-  await salvar();
+  await salvar().catch(() => {}); // sem espaço, mostra os dados novos mesmo assim e busca de novo na próxima vez
   return true;
 }
