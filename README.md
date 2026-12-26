@@ -29,7 +29,7 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 
 - **Não é em tempo real.** A Pluggy lê os bancos cerca de uma vez por dia. O AbFi consulta a Pluggy a cada 6 horas e no botão "Buscar dados novos".
 - **Só leitura.** O app não paga, não transfere e não investe.
-- **"Entrou", "Saiu" e "Resultado" seguem o dinheiro na conta.** A compra no cartão só pesa quando a fatura é paga. Logo abaixo, o app mostra as compras no cartão do mês e o resultado com elas no lugar da fatura paga.
+- **"Entrou", "Saiu" e "Resultado" seguem o dinheiro na conta.** A compra no cartão só pesa quando a fatura é paga. Logo abaixo, o app mostra as compras no cartão do mês e o resultado pelo que você gastou, na conta e no cartão, sem a fatura paga, cujas compras já contaram.
 - **Categorias e limites contam pela data da compra**, inclusive no cartão, e as parcelas, no mês de cada uma. O pagamento da fatura não soma ali, porque as compras já somaram. Sem nenhum cartão conectado, o pagamento soma. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
 - **Aplicações, resgates e transferências entre suas contas** ficam fora de "Entrou" e "Saiu".
 - **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.

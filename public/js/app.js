@@ -25,7 +25,7 @@ function ressalva(r, mes) {
   if (!r.cartao && !r.faturas) return '';
   const quando = mes ? `em ${mes}` : 'no período', delas = mes ? `de ${mes}` : 'do período';
   return html`<dl class="ressalva"><div><dt>Compras no cartão ${quando}<small>Entram no "Saiu" quando você paga a fatura.</small></dt><dd>${dinheiro(r.cartao)}</dd></div>
-    <div><dt>Resultado pelo que você gastou<small>${r.faturas ? `Troca a fatura paga, de ${dinheiro(r.faturas)}, pelas compras ${delas}.` : 'Desconta também as compras no cartão.'}</small></dt><dd class="${r.porCompra < 0 ? 'alerta' : ''}">${dinheiro(r.porCompra)}</dd></div></dl>
+    <div><dt>Resultado pelo que você gastou<small>O que entrou menos o que você gastou ${quando}, na conta e no cartão.</small></dt><dd class="${r.porCompra < 0 ? 'alerta' : ''}">${dinheiro(r.porCompra)}</dd></div></dl>
     ${r.resultado >= 0 && r.porCompra < 0 ? html`<p class="alerta pequeno texto aviso-mes">A conta está no positivo, mas você gastou ${dinheiro(-r.porCompra)} a mais do que ganhou, contando as compras no cartão.</p>` : r.resultado < 0 && r.porCompra >= 0 && html`<p class="suave pequeno texto aviso-mes">A conta está no negativo porque a fatura paga é maior que as compras ${delas}. Pelo que você gastou, o mês está positivo.</p>`}`;
 }
 const barra = (f) => html`<div class="medidor"><i style="width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%"></i></div>`;
@@ -61,9 +61,9 @@ const telas = {
     const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`, mes.previsto.cartao && `${dinheiro(mes.previsto.cartao)} no cartão`].filter(Boolean).join(', ');
     return {
       corpo: html`${cabecalho('Resumo', html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
-      <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>${e.bens.length > 0 && html`<p class="suave pequeno">Incluir ou reavaliar um bem também move a linha.</p>`}` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
+      <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
         <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Bens</dt><dd>${dinheiro(p.bens)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
-      ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Pede atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
+      ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
       <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${futuro && html`<p class="suave pequeno" style="margin:-10px 0 18px">Ainda previsto: ${futuro}.</p>`}${ressalva(mes, nomeDoMes(ui.mes))}
           <div class="grafico" id="g-meses"></div><p class="legenda"><span class="l-entrou">Entrou</span><span>Saiu</span></p>
           <details><summary>Ver em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th><th>Compras no cartão</th><th>Pelo que gastou</th></tr></thead><tbody>${serie.map((s) => html`<tr><td>${mesLongo(s.mes)}</td><td>${dinheiro(s.entrou)}</td><td>${dinheiro(s.saiu)}</td><td>${dinheiro(s.resultado)}</td><td>${dinheiro(s.cartao)}</td><td>${dinheiro(s.porCompra)}</td></tr>`)}</tbody></table></div></details></div>
