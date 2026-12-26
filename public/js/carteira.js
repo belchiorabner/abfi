@@ -13,7 +13,9 @@ const SECOES = [ // título de um bloco do arquivo, ou nome de uma aba
 ];
 const daSecao = (s) => SECOES.find(([, re]) => re.test(normalizar(s)))?.[0] ?? null;
 export function classificar(nome, codigo, ...secoes) {
-  const t = normalizar(nome), ticker = tickerDe(codigo, nome), titulos = secoes.map(daSecao).filter(Boolean), secao = titulos[0];
+  const t = normalizar(nome), titulos = secoes.map(daSecao).filter(Boolean), secao = titulos[0];
+  // Debênture também tem código com cara de ação, como ABCD11: se o nome diz o que é, vale o nome.
+  const rendaFixa = /\b(debenture\w*|deb|cri|cra|cdb|lci|lca)\b/.test(t) && !/\bfiis?\b|imobiliari/.test(t) && !['REAL_ESTATE_FUND', 'ETF', 'STOCK'].includes(secao), ticker = rendaFixa ? null : tickerDe(codigo, nome);
   if (/\b(vgbl|pgbl|previdencia|prev)\b/.test(t)) return 'RETIREMENT';
   if (/\bcoe\b/.test(t)) return 'STRUCTURED_NOTE';
   if (ticker) {
@@ -36,7 +38,7 @@ export function classificar(nome, codigo, ...secoes) {
 
 /* ---------- de que instituição é ---------- */
 const CONHECIDAS = [['XP', /\bxp (investimentos|cctvm|inc)|\bxpi\b/], ['Rico', /\brico (investimentos|corretora|com vc)/], ['Clear', /\bclear corretora/], ['BTG Pactual', /\bbtg\b/], ['Nu Invest', /\bnu ?invest\b|\beasynvest\b/], ['Nubank', /\bnubank\b/], ['Itaú', /\bitau\b/], ['Bradesco', /\bbradesco\b/], ['Ágora', /\bagora (investimentos|corretora)/],
-  ['Santander', /\bsantander\b/], ['Banco do Brasil', /\bbanco do brasil\b|\bbb investimentos\b/], ['Caixa', /\bcaixa (economica|asset)/], ['Inter', /\b(banco|inter) (inter|dtvm|invest)/], ['C6 Bank', /\bc6\b/], ['Genial', /\bgenial\b/], ['Órama', /\borama\b/], ['Toro', /\btoro\b/], ['Warren', /\bwarren\b/], ['Avenue', /\bavenue\b/], ['Safra', /\bsafra\b/],
+  ['Santander', /\bsantander\b/], ['Banco do Brasil', /\bbanco do brasil\b|\bbb investimentos\b/], ['Caixa', /\bcaixa (economica|asset)/], ['Inter', /\b(banco|inter) (inter|dtvm|invest)|\bbancointer\b|\binter (one|distribuidora)\b/], ['C6 Bank', /\bc6\b/], ['Genial', /\bgenial\b/], ['Órama', /\borama\b/], ['Toro', /\btoro\b/], ['Warren', /\bwarren\b/], ['Avenue', /\bavenue\b/], ['Safra', /\bsafra\b/],
   ['Guide', /\bguide investimentos/], ['Ativa', /\bativa investimentos/], ['Terra', /\bterra investimentos/], ['Mercado Bitcoin', /\bmercado bitcoin\b/], ['Binance', /\bbinance\b/], ['PagBank', /\bpagbank\b/], ['PicPay', /\bpicpay\b/], ['Mercado Pago', /\bmercado pago\b/], ['Sofisa', /\bsofisa\b/], ['Daycoval', /\bdaycoval\b/], ['Banrisul', /\bbanrisul\b/], ['Sicredi', /\bsicredi\b/], ['Sicoob', /\bsicoob\b/]];
 /** A corretora que o arquivo mais cita. Com mais de uma empatada, melhor não adivinhar. */
 function citada(linhas) {
@@ -65,7 +67,7 @@ function papel(texto) {
   if (/aplicad[oa]|investid[oa]|valor de compra|aquisicao|^custo( total)?$|^(valor )?principal$|^valor original/.test(t) && !/data/.test(t)) return { tipo: 'aplicado' };
   if (/venc/.test(t)) return { tipo: 'vencimento' };
   if (/^(instituicao|corretora|custodiante)/.test(t)) return { tipo: 'instituicao' };
-  if (/^(codigo de negociacao|ticker|codigo do ativo)/.test(t)) return { tipo: 'codigo' };
+  if (/^(codigo de negociacao|ticker|codigo( do)? ativo)/.test(t)) return { tipo: 'codigo' };
   if (/^(quantidade|qtde?\b|qtd|cotas)/.test(t) && !/disponivel|bloquead/.test(t)) return { tipo: 'quantidade' };
   if (/(ultim[oa]|atual|fechamento|mercado).*(preco|cotacao|cota)|(preco|cotacao|cota).*(ultim|atual|fechamento|mercado)/.test(t)) return { tipo: 'preco' };
   if (!FORA.test(t) && /valor|saldo|posicao|total|financeiro|patrimonio/.test(t)) { const grau = VALORES.findIndex((r) => r.test(t)); if (grau >= 0) return { tipo: 'valor', grau, dolar: /us\$|usd|dolar/.test(t) }; }
@@ -77,12 +79,40 @@ function cabecalhoDe(celulas) {
   if (celulas.length < 2 || celulas.slice(1).some(ehValor) || typeof celulas[0].t === 'number') return null;
   const colunas = celulas.map((c) => ({ ...c, papel: papel(c.t) })), sabidas = colunas.filter((c) => c.papel);
   if (!sabidas.some((c) => c.papel.tipo === 'valor') || sabidas.length < 2) return null;
-  // Sem uma coluna com nome conhecido, vale a primeira: há planilhas em que ela traz o título do bloco.
-  if (!sabidas.some((c) => c.papel.tipo === 'nome')) { const c = colunas.find((x) => !x.papel) ?? null; if (!c) return null; c.papel = { tipo: 'nome', grau: 9 }; c.titulo = true; }
+  // Sem uma coluna com nome conhecido, vale a primeira: há planilhas em que ela traz o título do bloco. Ou só o código, com o nome acima da tabela.
+  if (!sabidas.some((c) => c.papel.tipo === 'nome')) { const c = colunas.find((x) => !x.papel); if (c) { c.papel = { tipo: 'nome', grau: 9 }; c.titulo = true; } else if (!sabidas.some((x) => x.papel.tipo === 'codigo')) return null; }
   return colunas;
+}
+/* No PDF, colunas muito próximas chegam grudadas em um texto só. */
+const NUMERO = /(?:R\$\s?)?[-−–]?\s?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}/, VARIOS = new RegExp(`^(?:${NUMERO.source}|[-−–]|\\s)+$`), CADA = new RegExp(`${NUMERO.source}|[-−–]`, 'g');
+const GRUDADO = /(?<=[a-zà-ú)])(?=[A-ZÀ-Ú]{2,}\b|[A-ZÀ-Ú][a-zà-ú])|(?<=\))\s*(?=\()|(?<=\S)\s+(?=Valor\b|(?:IOF|IR) )/g;
+function soltar(c, onde) {
+  const partes = []; let i = 0; for (const n of onde) { if (n > i) partes.push([i, n]); i = n; } partes.push([i, c.t.length]);
+  const passo = (c.fim - c.x) / c.t.length; return partes.map(([a, b]) => ({ ...c, t: c.t.slice(a, b).trim(), x: c.x + a * passo, fim: c.x + b * passo })).filter((x) => x.t);
+}
+const separarValores = (c) => (typeof c.t === 'string' && VARIOS.test(c.t) ? soltar(c, [...c.t.matchAll(CADA)].map((m) => m.index)) : [c]);
+const separarNomes = (c) => soltar(c, [...c.t.matchAll(GRUDADO)].map((m) => m.index));
+/** Cabeçalho de PDF escrito em até três alturas: "Valor" em cima, "Código" no meio, "Líquido (R$)" embaixo. → [colunas, quantas linhas ele ocupa] */
+function cabecalhoEm(fileiras, i) {
+  const f = fileiras[i], um = cabecalhoDe(f.celulas); if (!f.pdf) return [um, 1];
+  const rotulos = (l) => l.celulas.length > 0 && l.celulas.every((c) => c.t.length < 60 && !/\d/.test(c.t.replace(/\([^)]*\)/g, ''))), linhas = [];
+  for (let k = i; k < i + 3 && fileiras[k] && rotulos(fileiras[k]); k++) { const a = linhas.at(-1)?.[0], b = fileiras[k].celulas[0]; if (a && !(a.y - b.y > 0 && a.y - b.y < Math.max(a.h, b.h) * 1.7)) break; linhas.push(fileiras[k].celulas); }
+  const conhecidas = (cab) => cab?.filter((c) => c.papel).length ?? 0; let melhor = [um, 1];
+  for (let q = 1; q <= linhas.length; q++) {
+    const colunas = [];
+    for (const c of linhas.slice(0, q).flatMap((l) => l.flatMap(separarNomes))) {
+      const sobre = (k) => Math.min(k.fim, c.fim) - Math.max(k.x, c.x), col = colunas.filter((k) => sobre(k) > 1).sort((a, b) => sobre(b) - sobre(a))[0];
+      if (col) Object.assign(col, { t: `${col.t} ${c.t}`, x: Math.min(col.x, c.x), fim: Math.max(col.fim, c.fim) }); else colunas.push({ ...c });
+    }
+    const cab = cabecalhoDe(colunas.sort((a, b) => a.x - b.x)); if (cab && conhecidas(cab) >= conhecidas(melhor[0])) melhor = [cab, q];
+  }
+  return melhor;
 }
 const TITULO = /^(minhas? |meus |carteira de |posicao (em|de) |total (em|de) )?(acoes|renda (fixa|variavel)( \w+)?|tesouro direto|titulos? publicos?|fundos?( de)?( investimentos?)?( imobiliarios?)?( [a-z ]{0,25})?|fiis?|etfs?|bdrs?|previdencia( privada)?|criptoativos|criptomoedas|coes?|produtos? estruturados?|credito privado|debentures|emissao bancaria|emprestimos? de ativos|aluguel( de acoes)?)$/;
 const PULAR = /\b(proventos?|dividendos?|movimentac\w*|lancamentos|negociac\w*|notas? de corretagem|distribuicoes|provisionad\w*|saldo em conta|conta corrente|rendimentos pagos)\b/, TOTAL = /^(sub ?-?total|total|soma|saldo total|patrimonio|valor total)\b/, EMPRESTIMO = /emprestimo|aluguel/;
+// Linha que não dá nome a uma tabela: avisos, rodapés e títulos gerais.
+const NAO_NOMEIA = /^(detalh|resumo|posicao|carteira|minha|seus?\b|suas?\b|extrato|composicao|distribuicao|aqui|pagina|cpf|cnpj|conta|cliente|valor|saldo|sac|ouvidoria|central|telefone|atendimento|data|periodo|total)|www\.|https?:|@|\.$/;
+const ehCodigo = (s) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{6,}$/.test(s) && !tickerDe(s);
 const semNumeros = (s) => normalizar(s).replace(/^[-\d.,]+ ?% ?\|? ?/, '').replace(/(r\$ ?)?[-\d.,]+ ?%?/g, ' ').replace(/[|:()]/g, ' ').replace(/ +/g, ' ').trim();
 const emCentavos = (v) => (typeof v === 'number' ? Math.round(v * 100) : DINHEIRO.test(v) || /^(R\$ ?)?-?\d[\d.]*$/.test(v) ? lerValor(String(v).replace(/US\$|USD|BRL/i, '').replace('–', '-')) : null);
 const numero = (v) => (typeof v === 'number' ? v : /^\d{1,3}(\.\d{3})*(,\d+)?$|^\d+(,\d+)?$/.test(v ?? '') ? Number(v.replaceAll('.', '').replace(',', '.')) : null);
@@ -97,54 +127,67 @@ function porColuna(cab, celulas) {
   }
   return r;
 }
+/** Data, histórico e valor: é uma lista de movimentações, e não a posição. */
+function ehMovimentacao(celulas) {
+  const nomes = celulas.map((c) => normalizar(c.t)), tem = (re) => nomes.some((t) => re.test(t));
+  return tem(/^data( d[aeo])?( (mov\w*|lancamento|operacao|transacao|evento|liquidacao))?$/) && tem(/^(valor|historico|descricao|lancamento|evento|movimentacao)/) && !tem(/quantidade|qtd|vencimento|aplicado|preco|saldo atual|posicao/);
+}
 /** `fileiras`: [{ aba, celulas: [{ t, x, fim }] }] → posições encontradas. */
 export function lerPosicoes(fileiras, hoje) {
-  const achadas = [], soltas = [], totais = []; let cab = null, secao = '', sub = '', aba = null, pular = false, extrato = false, emDolar = 0;
+  const achadas = [], soltas = [], totais = []; let cab = null, secao = '', sub = '', aba = null, pular = false, extrato = false, emDolar = 0, daTabela = null, ate = -1;
+  // Há extratos em que o nome do investimento é uma linha solta acima da tabela, e nela só aparece o código. `perto`: a última
+  // linha solta; `certo`: a última que diz um tipo de investimento. Quando a página vira no meio, é a segunda que vale.
+  let perto = null, certo = null; const nomear = (i) => { daTabela = (perto?.i === i - 1 ? perto.t : null) ?? certo ?? daTabela; perto = certo = null; }, semNome = () => { perto = certo = daTabela = null; };
+  const somar = (cs) => totais.push(...cs.map((c) => emCentavos(c.t)).filter((v) => v > 0)), tituloEm = (i) => { const t = fileiras[i]?.aba === aba ? semNumeros(fileiras[i].celulas.map((c) => c.t).join(' ')) : ''; return TITULO.test(t) || /^(valor|saldo|patrimonio|total)\b/.test(t); };
   for (const [i, f] of fileiras.entries()) {
-    if (f.aba !== aba) { aba = f.aba; cab = null; secao = sub = ''; extrato = false; pular = PULAR.test(normalizar(aba)); }
-    const celulas = f.celulas.filter((c) => c.t !== '' && !/^[-–—]$/.test(c.t)); if (!celulas.length) continue;
-    // Data, histórico e valor: é uma lista de movimentações, e não a posição.
-    const nomes = celulas.map((c) => normalizar(c.t)); if (nomes.some((t) => /^data( d[aeo])?( (mov\w*|lancamento|operacao|transacao|evento|liquidacao))?$/.test(t)) && nomes.some((t) => /^(valor|historico|descricao|lancamento|evento|movimentacao)/.test(t)) && !nomes.some((t) => /quantidade|qtd|vencimento|aplicado|preco|saldo atual|posicao/.test(t))) { cab = null; extrato = true; continue; }
-    let novo = cabecalhoDe(celulas);
+    if (i <= ate) continue;
+    if (f.aba !== aba) { aba = f.aba; cab = null; semNome(); secao = sub = ''; extrato = false; pular = PULAR.test(normalizar(aba)); }
+    const celulas = f.celulas.flatMap((c) => (f.pdf ? separarValores(c) : [c])).filter((c) => c.t !== '' && !/^[-–—]$/.test(c.t)); if (!celulas.length) continue;
+    const [novo, altura] = cabecalhoEm(f.pdf ? fileiras : { [i]: { ...f, celulas } }, i);
+    if (ehMovimentacao(celulas) || (novo && ehMovimentacao(novo))) { cab = null; extrato = true; ate = i + altura - 1; continue; }
     if (novo) {
-      // Cabeçalho escrito em duas linhas: "Valor" em cima, "líquido" embaixo.
-      const outra = fileiras[i + 1]?.celulas ?? [];
-      if (f.pdf && outra.length && outra.every((c) => temLetras(c.t) && !/\d/.test(c.t) && c.t.length < 25 && novo.some((k) => k.x < c.fim && c.x < k.fim))) novo = cabecalhoDe(celulas.map((k) => ({ ...k, t: [k.t, ...outra.filter((c) => k.x < c.fim && c.x < k.fim).map((c) => c.t)].join(' ') }))) ?? novo;
+      ate = i + altura - 1; nomear(i);
       extrato = false; cab = novo; sub = novo.find((c) => c.titulo)?.t ?? ''; continue;
     }
-    const primeira = celulas[0], texto = temLetras(primeira.t) ? semNumeros(primeira.t) : '', valores = celulas.filter(ehValor);
-    if (texto && TOTAL.test(texto)) { totais.push(...valores.map((c) => emCentavos(c.t)).filter((v) => v > 0)); continue; }
-    if (texto && celulas.length - 1 <= valores.length + 1 && valores.length <= 2) {
-      if (TITULO.test(texto)) { secao = primeira.t; pular = extrato = false; sub = ''; if (valores.length) totais.push(...valores.map((c) => emCentavos(c.t)).filter((v) => v > 0)); continue; }
+    // O percentual do gráfico pode vir antes do título do bloco.
+    const uteis = celulas.filter((c) => !/^\d+([.,]\d+)? ?%$/.test(c.t)), primeira = uteis[0] ?? celulas[0], texto = temLetras(primeira.t) ? semNumeros(primeira.t) : '', valores = celulas.filter(ehValor);
+    if (texto && TOTAL.test(texto)) { somar(valores); continue; }
+    if (f.pdf && celulas.length === 1 && valores.length && (tituloEm(i - 1) || tituloEm(i - 2))) { somar(valores); continue; }
+    if (texto && uteis.length - 1 <= valores.length + 1 && valores.length <= 2) {
+      if (TITULO.test(texto)) { secao = primeira.t; pular = extrato = false; sub = ''; semNome(); somar(valores); continue; }
       if (!valores.length && texto.length < 60 && PULAR.test(texto)) { pular = true; continue; }
     }
+    if (texto && uteis.length === 1 && primeira.t.length >= 4 && primeira.t.length <= 90 && !NAO_NOMEIA.test(normalizar(primeira.t))) { perto = { t: primeira.t, i }; if (classificar(primeira.t, null) !== 'OUTROS') certo = primeira.t; }
     if (pular || extrato) continue;
     const dolar = celulas.some((c) => typeof c.t === 'string' && /us\$|\busd\b/i.test(c.t)), emprestimo = [secao, aba, sub].some((s) => EMPRESTIMO.test(normalizar(s)));
     if (cab) {
       const m = porColuna(cab, celulas), pega = (tipo) => cab.filter((c) => c.papel?.tipo === tipo).sort((a, b) => (a.papel.grau ?? 0) - (b.papel.grau ?? 0)).filter((c) => m.has(c)).map((c) => ({ t: m.get(c).t, c }));
-      const nome = pega('nome').find((x) => temLetras(x.t))?.t, codigo = pega('codigo')[0]?.t, rotulo = nome ?? codigo; if (!temLetras(rotulo)) continue;
+      const nome = pega('nome').find((x) => temLetras(x.t))?.t, codigo = pega('codigo')[0]?.t, unico = String(nome ?? codigo ?? ''), rotulo = daTabela && (ehCodigo(unico) || (tickerDe(unico) === unico && ['CDB', 'DEBENTURES'].includes(classificar(daTabela, null)))) ? daTabela : unico; if (!temLetras(rotulo) && !ehCodigo(rotulo)) continue;
       if (TITULO.test(semNumeros(rotulo)) || TOTAL.test(semNumeros(rotulo))) continue;
       let v = null, us = dolar; for (const x of pega('valor')) { const c = emCentavos(x.t); if (c != null) { v = c; us ||= x.c.papel.dolar; break; } }
       const qtd = numero(pega('quantidade')[0]?.t), preco = numero(typeof pega('preco')[0]?.t === 'string' ? pega('preco')[0].t.replace(/^R\$\s?/, '') : pega('preco')[0]?.t);
       if (v == null && qtd && preco) v = Math.round(qtd * preco * 100);
       if (!(v > 0)) continue;
       if (us) { emDolar++; continue; }
-      achadas.push({ rotulo, codigo, valor: v, aplicado: pega('aplicado').map((x) => emCentavos(x.t)).find((x) => x > 0) ?? null, vencimento: pega('vencimento').map((x) => dataDe(x.t)).find(Boolean) ?? null, instituicao: pega('instituicao')[0]?.t ?? null, secoes: [secao, sub, aba], emprestimo });
-    } else if (texto && valores.length && (daSecao(secao) || classificar(primeira.t, null) !== 'OUTROS')) {
+      // O total escrito no arquivo costuma ser bruto; o app guarda o líquido. O bruto fica só para conferir a soma.
+      const bruto = pega('valor').filter((x) => /brut/.test(normalizar(x.c.t))).map((x) => emCentavos(x.t)).find((x) => x > 0) ?? v;
+      achadas.push({ rotulo, codigo: codigo ?? (rotulo === unico ? null : unico), valor: v, bruto, aplicado: pega('aplicado').map((x) => emCentavos(x.t)).find((x) => x > 0) ?? null, vencimento: pega('vencimento').map((x) => dataDe(x.t)).find(Boolean) ?? null, instituicao: pega('instituicao')[0]?.t ?? null, secoes: [secao, sub, aba], emprestimo });
+    } else if (valores.length && (texto || ehCodigo(primeira.t)) && (daSecao(secao) || certo || classificar(primeira.t, null) !== 'OUTROS')) {
       if (dolar) { emDolar++; continue; }
-      soltas.push({ rotulo: primeira.t, celulas, valores: valores.map((c) => emCentavos(c.t)), secoes: [secao, aba], emprestimo });
+      const cod = ehCodigo(primeira.t); if (cod && (perto || certo)) { daTabela = certo ?? perto.t; perto = certo = null; }
+      soltas.push({ rotulo: (cod && daTabela) || primeira.t, codigo: cod ? primeira.t : null, celulas, valores: valores.map((c) => emCentavos(c.t)), secoes: [secao, aba], emprestimo });
     }
   }
   // Sem cabeçalho reconhecido: vale a coluna que fecha com um total escrito no arquivo; senão, quantidade × preço ou o maior valor.
   for (const q of new Set(soltas.map((s) => s.valores.length))) {
     const grupo = soltas.filter((s) => s.valores.length === q), certa = Array.from({ length: q }, (_, k) => q - 1 - k).find((k) => totais.includes(soma(grupo, (s) => s.valores[k])));
-    for (const s of grupo) { const v = certa != null ? s.valores[certa] : Math.max(...s.valores); if (v > 0) achadas.push({ ...s, codigo: null, valor: v, aplicado: null, vencimento: null, instituicao: null, incerta: certa == null && q > 1 }); }
+    for (const s of grupo) { const v = certa != null ? s.valores[certa] : Math.max(...s.valores); if (v > 0) achadas.push({ ...s, valor: v, bruto: v, aplicado: null, vencimento: null, instituicao: null, incerta: certa == null && q > 1 }); }
   }
   const vistas = new Set(), posicoes = achadas.map((a) => {
     const datas = a.vencimento ? [] : (a.celulas?.map((c) => c.t) ?? [a.rotulo]).map(dataDe).filter((d) => d && d > hoje), ticker = tickerDe(a.codigo, a.rotulo);
     const limpo = a.rotulo.replace(/^[-\d.,]+ ?% ?\| ?/, '').replace(/\s+/g, ' ').trim(), nome = (ticker && !limpo.toUpperCase().includes(ticker) ? `${ticker} - ${limpo}` : limpo).slice(0, 120), instituicao = a.instituicao ? CONHECIDAS.find(([, re]) => re.test(normalizar(a.instituicao)))?.[0] ?? String(a.instituicao).trim().slice(0, 60) : null;
-    const vencimento = a.vencimento ?? (datas.length === 1 ? datas[0] : null), chave = [normalizar(nome), casa(instituicao), a.valor, vencimento].join('|'), repetida = vistas.has(chave); vistas.add(chave);
-    return { nome, ticker, subtipo: classificar(nome, ticker, ...a.secoes), instituicao, saldo: a.valor, aplicado: a.aplicado, vencimento, emprestimo: a.emprestimo, incerta: Boolean(a.incerta), repetida };
+    const vencimento = a.vencimento ?? (datas.length === 1 ? datas[0] : null), chave = [normalizar(nome), casa(instituicao), a.valor, vencimento, a.codigo].join('|'), repetida = vistas.has(chave); vistas.add(chave);
+    return { nome, ticker, subtipo: classificar(nome, ticker, ...a.secoes), instituicao, saldo: a.valor, bruto: a.bruto, aplicado: a.aplicado, vencimento, emprestimo: a.emprestimo, incerta: Boolean(a.incerta), repetida };
   });
   return { posicoes, totais: [...new Set(totais)], emDolar };
 }

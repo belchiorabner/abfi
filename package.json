@@ -1,6 +1,6 @@
 {
   "name": "abfi",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
   "description": "Finanças pessoais com Open Finance: contas, cartões, orçamento e investimentos.",
   "type": "module",

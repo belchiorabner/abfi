@@ -102,7 +102,7 @@ test('investimentos: planilha com uma aba por tipo, e planilha com blocos em uma
   await assert.rejects(ler({ A: [['Data', 'Histórico', 'Valor'], ['01/12/2026', 'APLICAÇÃO', 10]] }), /Não reconheci nenhum investimento/); await assert.rejects(lerInvestimentos(arquivo('a.ofx', '<OFX></OFX>'), { hoje: HOJE }), /extrato de conta/);
 });
 test('investimentos: em PDF, a posição na página diz a coluna; dólar fica de fora', () => {
-  const f = (...cs) => ({ aba: null, pdf: true, celulas: cs.map(([t, x, fim]) => ({ t, x, fim })) });
+  let y = 800; const f = (...cs) => { y -= 11; return { aba: null, pdf: true, celulas: cs.map(([t, x, fim]) => ({ t, x, fim, y, h: 8 })) }; };
   const r = lerPosicoes([f(['Renda Fixa', 40, 90]), f(['Ativo', 40, 60], ['Vencimento', 230, 270], ['Valor', 340, 360], ['Valor', 420, 440], ['Valor', 500, 520]), f(['aplicado', 325, 360], ['bruto', 420, 440], ['líquido', 490, 520]),
     f(['CDB BANCO ALFA', 40, 150], ['15/08/2028', 230, 275], ['10.000,00', 320, 360], ['12.500,00', 400, 440], ['12.125,00', 480, 520]), f(['LCI BANCO BETA', 40, 150], ['20/03/2027', 230, 275], ['5.300,00', 400, 440], ['5.290,00', 480, 520]), f(['Total', 40, 60], ['17.415,00', 480, 520]),
     f(['Tesouro Selic 2029', 40, 150], ['US$ 10,00', 480, 520])], HOJE);
@@ -110,6 +110,32 @@ test('investimentos: em PDF, a posição na página diz a coluna; dólar fica de
   // Sem cabeçalho: vale a coluna que fecha com o total.
   const s = lerPosicoes([f(['Tesouro Direto', 40, 100]), f(['Tesouro IPCA 2035', 40, 100], ['4.500,00', 300, 340], ['4.000,00', 400, 440]), f(['Tesouro Selic 2029', 40, 100], ['1.100,00', 300, 340], ['1.000,00', 400, 440]), f(['Total', 40, 60], ['5.600,00', 300, 340])], HOJE);
   assert.deepEqual(s.posicoes.map((p) => [p.saldo, p.incerta]), [[450000, false], [110000, false]]);
+});
+test('investimentos: cabeçalho em três alturas, colunas grudadas, código com número na frente e nome acima da tabela', () => {
+  const pagina = () => { let y = 800; const f = (dy, ...cs) => { y -= dy; return { aba: null, pdf: true, celulas: cs.map(([t, x, fim]) => ({ t, x, fim, y, h: 8 })) }; };
+    // "Valor" em cima, "Código Ativo" no meio, "Líquido (R$)" embaixo; "IOF Previsto IR Previsto" chega como um texto só.
+    const cab = (dy) => [f(dy, ['Valor', 286, 304], ['IOF Previsto IR Previsto', 334, 417], ['Valor Bruto Valor Mercado', 427, 520], ['Valor', 526, 544]), f(5, ['Código Ativo', 13, 58], ['Vencimento', 75, 116], ['Aplicação', 131, 166], ['Taxa', 186, 203], ['Indexador', 235, 270]), f(5, ['Aplicado (R$)(R$)', 286, 348], ['(R$)', 380, 395], ['(R$)', 427, 442], ['(01/12/2026)', 469, 514], ['Líquido (R$)', 526, 569])];
+    const linha = (dy, codigo, vence, aplicado, bruto, mercado, liquido) => f(dy, [codigo, 13, 66], [vence, 75, 119], ['10/05/2026', 131, 174], ['100,00%', 186, 218], ['CDI', 235, 248], [`${aplicado} 0,00`, 286, 351], ['0,00', 380, 396], [`${bruto} ${mercado}`, 427, 500], [liquido, 526, 558]);
+    return { f, cab, linha }; };
+  const ver = (r) => r.posicoes.map((p) => [p.nome, p.subtipo, p.saldo, p.bruto, p.aplicado, p.vencimento, p.incerta]);
+  let { f, cab, linha } = pagina();
+  const r = lerPosicoes([f(10, ['Extrato de posição em 01/12/2026', 13, 200]), f(30, ['Valor Bruto', 503, 570]), f(4, ['100%', 26, 44], ['Renda Fixa', 82, 176]), f(9, ['R$ 6.430,00', 503, 580]),
+    f(40, ['CDB COFRE EXEMPLO', 13, 160]), ...cab(27), linha(16, 'CDB00000X00', '10/05/2028', 'R$ 90,00', 'R$ 110,00', '-', 'R$ 109,00'),
+    f(40, ['LCI PRE 100 EX BANCO B', 13, 122]), ...cab(27), linha(16, '00A00000001', '20/03/2027', 'R$ 5.000,00', 'R$ 5.300,00', '-', 'R$ 5.300,00'),
+    f(40, ['CRI EXEMPLO E1S1 COMPANHIA C', 13, 337]), ...cab(27), linha(16, '00B0000002', '15/08/2029', 'R$ 600,00', 'R$ 620,00', 'R$ 590,00', 'R$ 620,00'), linha(16, '00B0000003', '15/08/2029', 'R$ 380,00', 'R$ 400,00', 'R$ 390,00', 'R$ 400,00')], HOJE);
+  assert.deepEqual(ver(r), [['CDB COFRE EXEMPLO', 'CDB', 10900, 11000, 9000, '2028-05-10', false], ['LCI PRE 100 EX BANCO B', 'CDB', 530000, 530000, 500000, '2027-03-20', false], ['CRI EXEMPLO E1S1 COMPANHIA C', 'DEBENTURES', 62000, 62000, 60000, '2029-08-15', false], ['CRI EXEMPLO E1S1 COMPANHIA C', 'DEBENTURES', 40000, 40000, 38000, '2029-08-15', false]]);
+  assert.deepEqual(r.totais, [643000]); assert.equal(r.posicoes.reduce((s, p) => s + p.bruto, 0), 643000); assert.ok(r.posicoes.every((p) => !p.repetida)); // o total do arquivo é o bruto
+  // A página vira: o cabeçalho se repete sem o nome, e o cliente no topo não vira nome de investimento. Debênture com código de cara de ação.
+  ({ f, cab, linha } = pagina());
+  const v = lerPosicoes([f(10, ['Renda Fixa', 13, 90]), f(40, ['DEB EXEMPLO ENERGIA D', 13, 160]), f(300, ['Página 1 de 2', 13, 60]), ...(({ f, cab, linha }) => [f(0, ['FULANO DE TAL', 13, 90]), f(11, ['CPF 000.000.000-00', 13, 90]), ...cab(30), linha(16, 'DEBE11', '15/08/2030', 'R$ 100,00', 'R$ 120,00', '-', 'R$ 118,00')])(pagina())], HOJE);
+  assert.deepEqual(ver(v), [['DEBE11 - DEB EXEMPLO ENERGIA D', 'DEBENTURES', 11800, 12000, 10000, '2030-08-15', false]]);
+  // Sem nenhum cabeçalho, o código com número na frente também vale, com o nome de cima.
+  ({ f } = pagina());
+  assert.deepEqual(ver(lerPosicoes([f(10, ['Renda Fixa', 13, 90]), f(40, ['LCI EXEMPLO B', 13, 160]), f(20, ['00A00000001', 13, 66], ['20/03/2027', 75, 119], ['R$ 53,00', 526, 558])], HOJE)), [['LCI EXEMPLO B', 'CDB', 5300, 5300, null, '2027-03-20', false]]);
+  // Lista de movimentações com cabeçalho em duas alturas continua fora.
+  ({ f } = pagina());
+  assert.deepEqual(ver(lerPosicoes([f(10, ['Renda Fixa', 13, 90]), f(40, ['Valor', 300, 320]), f(5, ['Data', 13, 40], ['Descrição', 75, 119]), f(5, ['(R$)', 300, 315]), f(16, ['10/11/2026', 13, 60], ['APLICAÇÃO CDB', 75, 140], ['R$ 53,00', 300, 340])], HOJE)), []);
+  assert.equal(classificar('DEB EXEMPLO', 'DEBE11'), 'DEBENTURES'); assert.equal(classificar('KNXX11 FII DE CRI', 'KNXX11'), 'REAL_ESTATE_FUND');
 });
 test('investimentos: atualiza o que já existe, não repete o que vem do banco e mostra o que saiu', () => {
   const inv = (id, nome, instituicao, saldo, origem = 'manual', mais = {}) => ({ id, nome, instituicao, saldo, origem, vencimento: null, ...mais }), lida = (nome, instituicao, saldo, mais = {}) => ({ nome, instituicao, saldo, vencimento: null, ...mais });
