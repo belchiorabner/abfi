@@ -29,7 +29,7 @@ test('parcelamento fecha no centavo e a repetição mantém o dia', () => {
   assert.deepEqual(p.map((x) => x.data), ['2026-01-31', '2026-02-28', '2026-03-31']);
   assert.equal(n.gerarSerie({ data: '2026-01-10', valor: -500, descricao: 'a' }, 'repetir', 4).reduce((s, x) => s + x.valor, 0), -2000);
 });
-test('resumo: neutros, ignorados, outra moeda e futuros ficam fora; estorno abate a despesa', () => {
+test('resumo: neutros, ignorados, outra moeda e futuros ficam fora; a fatura paga conta; estorno abate a despesa', () => {
   const e = com([
     t('2026-12-01', 500000, 'salario'), t('2026-12-02', -30000, 'mercado'), t('2026-12-03', 5000, 'mercado'),
     t('2026-12-04', -100000, 'aplicacoes'), t('2026-12-05', -20000, 'pagamento-cartao'), t('2026-12-06', -7000, 'lazer', { ignorada: 1 }),
@@ -37,9 +37,9 @@ test('resumo: neutros, ignorados, outra moeda e futuros ficam fora; estorno abat
     t('2026-12-28', -80000, 'moradia'), t('2026-11-30', -1, 'lazer'),
   ]);
   const r = n.resumoDoMes(e.lancamentos, '2026-12', HOJE);
-  assert.deepEqual([r.entrou, r.saiu, r.resultado], [506000, 29000, 477000]);
+  assert.deepEqual([r.entrou, r.saiu, r.resultado], [506000, 49000, 457000]);
   assert.equal(r.previsto.saiu, 80000);
-  assert.equal(r.resultado, e.lancamentos.filter((l) => l.contabiliza && l.data.startsWith('2026-12') && l.data <= HOJE).reduce((s, l) => s + l.valor, 0));
+  assert.equal(r.resultado, e.lancamentos.filter((l) => l.naConta && l.data.startsWith('2026-12') && l.data <= HOJE).reduce((s, l) => s + l.valor, 0));
   assert.deepEqual(n.despesasPorCategoria(e.lancamentos, '2026-12', HOJE).map((x) => [x.categoria.id, x.total]), [['mercado', 25000], ['transferencias', 4000]]);
 });
 test('categoria: escolha sua vence a regra, a regra vence a automática', () => {

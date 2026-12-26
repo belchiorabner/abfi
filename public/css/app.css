@@ -116,3 +116,6 @@ dialog { width: min(480px, 100vw); max-height: min(92dvh, 860px); padding: 0; bo
 .conta-do-mes { max-width: 460px; margin: 4px 0 18px; } .conta-do-mes caption { text-align: left; font-weight: 600; padding-bottom: 6px; } .conta-do-mes .soma td { font-weight: 650; border-top-color: var(--tinta); } .conta-do-mes td { white-space: normal; } .conta-do-mes td:last-child { white-space: nowrap; }
 .grupo { margin-top: 30px; } .grupo > p { margin: 4px 0 14px; } .caso + .caso { margin-top: 22px; } .decidir { display: flex; flex-wrap: wrap; gap: 0 24px; } .decidir .elo { margin: 0; min-height: 44px; }
 .rotulo small { font-size: 14px; margin-left: 4px; }
+.no-cartao .valor, .pela-compra .fatura-paga .valor { color: var(--suave); font-weight: 450; } .pela-compra .no-cartao .valor { color: inherit; font-weight: 600; }
+.dia { gap: 14px; } .dia > span:last-child { text-align: right; } .dia small { display: block; font-size: 13px; }
+.ressalva { border-left: 3px solid var(--tinta); padding-left: 14px; margin: 0 0 24px; display: grid; gap: 12px; } .ressalva > div { display: flex; justify-content: space-between; gap: 16px; } .ressalva dt { font-size: 15px; } .ressalva small { display: block; font-size: 13px; color: var(--suave); } .ressalva dd { flex: none; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; } .aviso-mes { margin: -10px 0 24px; }

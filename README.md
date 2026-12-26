@@ -29,13 +29,13 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 
 - **Não é em tempo real.** A Pluggy lê os bancos cerca de uma vez por dia. O AbFi consulta a Pluggy a cada 6 horas e no botão "Buscar dados novos".
 - **Só leitura.** O app não paga, não transfere e não investe.
-- **Pagamento de fatura não conta como gasto**, porque as compras já foram contadas no cartão. Sem nenhum cartão conectado, o pagamento conta. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
+- **"Entrou", "Saiu" e "Resultado" seguem o dinheiro na conta.** A compra no cartão só pesa quando a fatura é paga. Logo abaixo, o app mostra as compras no cartão do mês e o resultado com elas no lugar da fatura paga.
+- **Categorias e limites contam pela data da compra**, inclusive no cartão, e as parcelas, no mês de cada uma. O pagamento da fatura não soma ali, porque as compras já somaram. Sem nenhum cartão conectado, o pagamento soma. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
 - **Aplicações, resgates e transferências entre suas contas** ficam fora de "Entrou" e "Saiu".
-- **Compras no cartão contam no mês da compra**, e parcelas, no mês de cada parcela.
 - **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
-- **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento: o app procura na conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado".
-- **Suporte** explica como cada lançamento conta, aponta suspeitas (fatura contada como gasto, cobranças iguais, transferência entre suas contas) e compara o extrato ou a fatura em PDF, OFX ou CSV com os lançamentos. As respostas são prontas, sem inteligência artificial, e o arquivo é lido no próprio aparelho, sem ser guardado. A leitura de PDF varia com o banco: confira a soma lida com o total da fatura.
+- **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento, também nas categorias: o app procura na conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado".
+- **Suporte** explica como cada lançamento conta, aponta suspeitas (fatura somada nas categorias, cobranças iguais, transferência entre suas contas) e compara o extrato ou a fatura em PDF, OFX ou CSV com os lançamentos. As respostas são prontas, sem inteligência artificial, e o arquivo é lido no próprio aparelho, sem ser guardado. A leitura de PDF varia com o banco: confira a soma lida com o total da fatura.
 - **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
 - **Imóveis, veículos e outros bens** você cadastra em Bens, no Resumo, e atualiza quando o valor mudar. Se houver financiamento, só a parte já paga entra no patrimônio. Incluir ou reavaliar um bem também move a linha de evolução.
 - **A evolução do patrimônio** começa no dia em que você passa a usar o app: o Open Finance não informa saldos passados.

@@ -19,14 +19,22 @@ const ui = { mes: n.mesDe(hoje), limite: 150, filtro: { busca: '', conta: '', ca
 // O ábaco da marca. Aqui ele é de uma cor só: dentro do app, vermelho quer dizer que algo pede atenção.
 const MARCA = html`<svg class="simbolo" viewBox="92 98 328 308" aria-hidden="true"><path d="M138 98h16v282h-16zM248 98h16v282h-16zM358 98h16v282h-16z"/><rect x="92" y="380" width="328" height="26" rx="13"/><rect x="98" y="304" width="96" height="64" rx="32"/><rect x="208" y="304" width="96" height="64" rx="32"/><rect x="208" y="228" width="96" height="64" rx="32"/><rect x="318" y="304" width="96" height="64" rx="32"/><rect x="318" y="228" width="96" height="64" rx="32"/><rect x="318" y="152" width="96" height="64" rx="32"/></svg>AbFi`;
 const grande = (c) => { const v = dinheiro(Math.abs(c)).replace(/^R\$\s/, ''); return html`<p class="maior ${v.length > 12 ? 'longo' : ''}">${c < 0 ? '−' : ''}<small>R$</small>${v}</p>`; };
-const trio = (r, terceiro = 'Resultado') => html`<dl class="trio"><div><dt>Entrou</dt><dd>${dinheiro(r.entrou)}</dd></div><div><dt>Saiu</dt><dd>${dinheiro(r.saiu)}</dd></div><div><dt>${terceiro}</dt><dd class="${r.resultado < 0 ? 'alerta' : ''}">${dinheiro(r.resultado)}</dd></div></dl>`;
+const trio = (r, terceiro = 'Resultado', primeiro = 'Entrou', segundo = 'Saiu') => html`<dl class="trio"><div><dt>${primeiro}</dt><dd>${dinheiro(r.entrou)}</dd></div><div><dt>${segundo}</dt><dd>${dinheiro(r.saiu)}</dd></div><div><dt>${terceiro}</dt><dd class="${r.resultado < 0 && terceiro === 'Resultado' ? 'alerta' : ''}">${dinheiro(r.resultado)}</dd></div></dl>`;
+/** O Saiu só vê a fatura quando ela é paga. Aqui aparece o que já foi comprado e se o mês fecha contando isso. */
+function ressalva(r, mes) {
+  if (!r.cartao && !r.faturas) return '';
+  const quando = mes ? `em ${mes}` : 'no período', delas = mes ? `de ${mes}` : 'do período';
+  return html`<dl class="ressalva"><div><dt>Compras no cartão ${quando}<small>Entram no "Saiu" quando você paga a fatura.</small></dt><dd>${dinheiro(r.cartao)}</dd></div>
+    <div><dt>Resultado pelo que você gastou<small>${r.faturas ? `Troca a fatura paga, de ${dinheiro(r.faturas)}, pelas compras ${delas}.` : 'Desconta também as compras no cartão.'}</small></dt><dd class="${r.porCompra < 0 ? 'alerta' : ''}">${dinheiro(r.porCompra)}</dd></div></dl>
+    ${r.resultado >= 0 && r.porCompra < 0 ? html`<p class="alerta pequeno texto aviso-mes">A conta está no positivo, mas você gastou ${dinheiro(-r.porCompra)} a mais do que ganhou, contando as compras no cartão.</p>` : r.resultado < 0 && r.porCompra >= 0 && html`<p class="suave pequeno texto aviso-mes">A conta está no negativo porque a fatura paga é maior que as compras ${delas}. Pelo que você gastou, o mês está positivo.</p>`}`;
+}
 const barra = (f) => html`<div class="medidor"><i style="width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%"></i></div>`;
 const navMes = () => html`<div class="mes-nav"><button data-mes="-1" aria-label="Mês anterior">‹</button><b>${inicial(mesLongo(ui.mes))}</b><button data-mes="1" aria-label="Próximo mês">›</button></div>`;
 const cabecalho = (titulo, ...lado) => html`<header><h1>${titulo}</h1>${lado}</header>`;
 const juntar = (...p) => p.filter(Boolean).join(' · ');
 function linhaLancamento(l, comData = false) {
-  return html`<li><button class="item ${l.contabiliza ? '' : 'fora'}" data-lancamento="${l.id}"><span class="nome">${l.titulo}</span><span class="valor">${comSinal(l.valor, l.moeda)}</span>
-    <span class="sub">${juntar(comData && diaMes(l.data), l.categoria.nome, l.conta?.nome, l.parcelas > 1 && `parcela ${l.parcela} de ${l.parcelas}`)}</span><span class="sub">${l.ignorada ? 'ignorado' : l.data > hoje ? 'previsto' : l.status === 'PENDING' ? 'pendente' : ''}</span></button></li>`;
+  return html`<li><button class="item ${l.compraNoCartao ? 'no-cartao' : !l.naConta ? 'fora' : l.contabiliza ? '' : 'fatura-paga'}" data-lancamento="${l.id}"><span class="nome">${l.titulo}</span><span class="valor">${comSinal(l.valor, l.moeda)}</span>
+    <span class="sub">${juntar(comData && diaMes(l.data), l.categoria.nome, l.conta?.nome, l.parcelas > 1 && `parcela ${l.parcela} de ${l.parcelas}`)}</span><span class="sub">${l.ignorada ? 'ignorado' : juntar(l.compraNoCartao && 'no cartão', l.data > hoje ? 'previsto' : l.status === 'PENDING' && 'pendente')}</span></button></li>`;
 }
 function linhaConta(c) {
   const conteudo = html`<span class="nome">${c.nome}</span><span class="valor ${c.saldo < 0 ? 'alerta' : ''}">${dinheiro(c.saldo, c.moeda)}</span><span class="sub">${juntar(c.instituicao ?? 'Manual', c.final && `final ${c.final}`, c.aplicacaoAutomatica > 0 && `mais ${dinheiro(c.aplicacaoAutomatica)} em aplicação automática, fora da soma`)}</span>`;
@@ -38,7 +46,7 @@ function linhaBem(x) {
 }
 const opcoes = (lista, atual) => lista.map(([v, nome]) => html`<option value="${v}" ${v === atual ? html`selected` : ''}>${nome}</option>`);
 function opcoesCategoria(atual, filtro = () => true) {
-  const grupos = { despesa: 'Despesas', receita: 'Receitas', misto: 'Entrada ou saída', neutro: 'Fora das somas' };
+  const grupos = { despesa: 'Despesas', receita: 'Receitas', misto: 'Entrada ou saída', neutro: 'Nem gasto, nem ganho' };
   return Object.entries(grupos).map(([tipo, nome]) => { const l = e.categoriasTodas.filter((c) => c.tipo === tipo && filtro(c)); return l.length > 0 && html`<optgroup label="${nome}">${opcoes(l.map((c) => [c.id, c.nome]), atual)}</optgroup>`; });
 }
 
@@ -46,20 +54,20 @@ function opcoesCategoria(atual, filtro = () => true) {
 const telas = {
   resumo() {
     const p = n.patrimonio(e.contas, e.investimentos, e.bens), mes = n.resumoDoMes(e.lancamentos, ui.mes, hoje), serie = n.serieMensal(e.lancamentos, ui.mes, 6, hoje);
-    const categorias = n.despesasPorCategoria(e.lancamentos, ui.mes, hoje), maior = Math.max(1, ...categorias.map((c) => c.total)), avisos = n.avisos(e, hoje, dinheiro, dataCurta);
+    const categorias = n.despesasPorCategoria(e.lancamentos, ui.mes, hoje), maior = Math.max(1, ...categorias.map((c) => c.total)), gasto = categorias.reduce((s, c) => s + c.total, 0), avisos = n.avisos(e, hoje, dinheiro, dataCurta);
     const dobro = conferir(e, hoje).filter((g) => ['fatura', 'repetido', 'manual'].includes(g.tipo)).reduce((s, g) => s + g.casos.length, 0);
     if (dobro) avisos.push({ critico: false, texto: `${dobro} ${dobro === 1 ? 'possível cobrança em dobro' : 'possíveis cobranças em dobro'} para conferir`, rota: 'suporte' });
     const historico = e.historico.map((h) => ({ data: h.data, valor: h.contas + h.investimentos + h.bens - h.cartoes })), contas = e.contas.filter((c) => c.ativa && c.tipo === 'BANK');
-    const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`].filter(Boolean).join(' e ');
+    const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`, mes.previsto.cartao && `${dinheiro(mes.previsto.cartao)} no cartão`].filter(Boolean).join(', ');
     return {
       corpo: html`${cabecalho('Resumo', html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
       <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>${e.bens.length > 0 && html`<p class="suave pequeno">Incluir ou reavaliar um bem também move a linha.</p>`}` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
         <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Bens</dt><dd>${dinheiro(p.bens)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
       ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Pede atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
-      <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${futuro && html`<p class="suave pequeno" style="margin:-10px 0 18px">Ainda previsto: ${futuro}.</p>`}
+      <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${futuro && html`<p class="suave pequeno" style="margin:-10px 0 18px">Ainda previsto: ${futuro}.</p>`}${ressalva(mes, nomeDoMes(ui.mes))}
           <div class="grafico" id="g-meses"></div><p class="legenda"><span class="l-entrou">Entrou</span><span>Saiu</span></p>
-          <details><summary>Ver em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th></tr></thead><tbody>${serie.map((s) => html`<tr><td>${mesLongo(s.mes)}</td><td>${dinheiro(s.entrou)}</td><td>${dinheiro(s.saiu)}</td><td>${dinheiro(s.resultado)}</td></tr>`)}</tbody></table></div></details></div>
-        <div><div class="topo"><h2>Para onde foi em ${nomeDoMes(ui.mes)}</h2></div>${categorias.length ? html`<ul class="rank">${categorias.slice(0, 9).map((c) => html`<li><div class="rotulo"><span>${c.categoria.nome}</span><span>${dinheiro(c.total)}<em>${mes.saiu > 0 && c.total > 0 ? porcento(c.total / mes.saiu) : ''}</em></span></div>${barra(c.total / maior)}</li>`)}</ul>` : html`<p class="vazio">Nenhuma despesa em ${mesLongo(ui.mes)}.</p>`}</div></section>
+          <details><summary>Ver em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th><th>Compras no cartão</th><th>Pelo que gastou</th></tr></thead><tbody>${serie.map((s) => html`<tr><td>${mesLongo(s.mes)}</td><td>${dinheiro(s.entrou)}</td><td>${dinheiro(s.saiu)}</td><td>${dinheiro(s.resultado)}</td><td>${dinheiro(s.cartao)}</td><td>${dinheiro(s.porCompra)}</td></tr>`)}</tbody></table></div></details></div>
+        <div><div class="topo"><h2>Para onde foi em ${nomeDoMes(ui.mes)}</h2></div>${categorias.length ? html`<p class="suave pequeno" style="margin:-8px 0 18px">${dinheiro(gasto)} em gastos, no dia de cada compra, inclusive no cartão. Por isso pode ser diferente do "Saiu".</p><ul class="rank">${categorias.slice(0, 9).map((c) => html`<li><div class="rotulo"><span>${c.categoria.nome}</span><span>${dinheiro(c.total)}<em>${gasto > 0 && c.total > 0 ? porcento(c.total / gasto) : ''}</em></span></div>${barra(c.total / maior)}</li>`)}</ul>` : html`<p class="vazio">Nenhuma despesa em ${mesLongo(ui.mes)}.</p>`}</div></section>
       <section class="faixa duas"><div><div class="topo"><h2>Contas</h2><button class="elo" data-acao="nova-conta">Adicionar conta manual</button></div>${contas.length ? html`<ul class="lista">${contas.map(linhaConta)}</ul>` : html`<p class="vazio">Nenhuma conta ainda.</p>`}
           <div class="topo bens"><h2>Bens</h2><button class="elo" data-acao="novo-bem">Adicionar bem</button></div>${e.bens.length ? html`<ul class="lista">${e.bens.map(linhaBem)}</ul>` : html`<p class="vazio">Imóveis, veículos e o que mais fizer parte do seu patrimônio.</p>`}</div>
         <div><div class="topo"><h2>Últimos lançamentos</h2><a class="elo" href="#extrato">Ver extrato</a></div>${e.lancamentos.length ? html`<ul class="lista">${e.lancamentos.filter((l) => l.data <= hoje).slice(0, 7).map((l) => linhaLancamento(l, true))}</ul>` : html`<div class="vazio">Conecte um banco para trazer o extrato, ou registre o primeiro lançamento à mão.<br><a class="botao" href="#conexoes">Conectar banco</a></div>`}</div></section>`,
@@ -75,7 +83,7 @@ const telas = {
         <label>Período<select id="f-periodo">${opcoes([['mes', 'Mês escolhido'], ['ano', 'Últimos 12 meses'], ['tudo', 'Tudo']], f.periodo)}</select></label>
         <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.filter((c) => !(c.origem === 'manual' && c.tipo === 'CREDIT')).map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
         <label>Categoria<select id="f-categoria"><option value="">Todas</option>${opcoesCategoria(f.categoria)}</select></label>
-        <label>Tipo<select id="f-natureza">${opcoes([['', 'Todos'], ['despesa', 'Despesas'], ['receita', 'Receitas'], ['neutro', 'Fora das somas']], f.natureza)}</select></label></div></section>
+        <label>Tipo<select id="f-natureza">${opcoes([['', 'Todos'], ['conta', 'Entrou e saiu da conta'], ['cartao', 'Compras no cartão'], ['despesa', 'Gastos'], ['receita', 'Receitas'], ['neutro', 'Fora das somas']], f.natureza)}</select></label></div></section>
       <section class="faixa" id="extrato"></section>`,
       depois: desenharExtrato,
     };
@@ -100,7 +108,7 @@ const telas = {
     const o = n.acompanharOrcamentos(e, ui.mes, hoje), total = o.reduce((s, x) => ({ limite: s.limite + x.limite, gasto: s.gasto + x.gasto }), { limite: 0, gasto: 0 }), metas = e.metas.map((m) => n.acompanharMeta(m, hoje));
     return { corpo: html`${cabecalho('Planejamento', navMes())}
       <section class="faixa"><div class="topo"><h2>Limites do mês</h2><button class="botao" data-acao="novo-orcamento">Definir limite</button></div>
-        ${o.length ? html`<p class="suave" style="margin-bottom:12px">${dinheiro(total.gasto)} de ${dinheiro(total.limite)} nas categorias com limite.</p><ul class="lista">${o.map((x) => html`<li class="${x.estourou ? 'estourou' : ''}"><button class="item" data-orcamento="${x.categoria.id}"><span class="nome">${x.categoria.nome}</span><span class="valor ${x.estourou ? 'alerta' : ''}">${x.estourou ? `${dinheiro(-x.restante)} acima` : `${dinheiro(x.restante)} livres`}</span><span class="sub">${dinheiro(x.gasto)} de ${dinheiro(x.limite)}</span><span class="sub">${porcento(x.fracao)}</span><span style="grid-column:1/-1;margin-top:7px">${barra(x.fracao)}</span></button></li>`)}</ul>` : html`<p class="vazio">Defina quanto quer gastar por mês em uma categoria. O app acompanha e avisa em vermelho se passar.</p>`}</section>
+        ${o.length ? html`<p class="suave" style="margin-bottom:12px">${dinheiro(total.gasto)} de ${dinheiro(total.limite)} nas categorias com limite. Cada compra conta no dia em que foi feita, inclusive no cartão.</p><ul class="lista">${o.map((x) => html`<li class="${x.estourou ? 'estourou' : ''}"><button class="item" data-orcamento="${x.categoria.id}"><span class="nome">${x.categoria.nome}</span><span class="valor ${x.estourou ? 'alerta' : ''}">${x.estourou ? `${dinheiro(-x.restante)} acima` : `${dinheiro(x.restante)} livres`}</span><span class="sub">${dinheiro(x.gasto)} de ${dinheiro(x.limite)}</span><span class="sub">${porcento(x.fracao)}</span><span style="grid-column:1/-1;margin-top:7px">${barra(x.fracao)}</span></button></li>`)}</ul>` : html`<p class="vazio">Defina quanto quer gastar por mês em uma categoria. O app acompanha e avisa em vermelho se passar.</p>`}</section>
       <section class="faixa"><div class="topo"><h2>Metas</h2><button class="botao" data-acao="nova-meta">Nova meta</button></div>
         ${metas.length ? html`<ul class="metas">${metas.map((m) => html`<li class="${m.atrasada ? 'estourou' : ''}"><div class="topo" style="margin:0"><h3>${m.nome}</h3><button class="elo" data-meta="${m.id}">Editar</button></div><p class="valor">${dinheiro(m.guardado)}</p>${barra(m.fracao)}<p class="suave pequeno">${porcento(m.fracao)} de ${dinheiro(m.alvo)}</p>
           <p class="pequeno ${m.atrasada ? 'alerta' : 'suave'}">${m.falta === 0 ? 'Meta alcançada.' : m.atrasada ? `O prazo passou em ${dataCurta(m.prazo)} e faltam ${dinheiro(m.falta)}.` : m.porMes ? `Guarde ${dinheiro(m.porMes)} por mês até ${mesLongo(m.prazo)}.` : `Faltam ${dinheiro(m.falta)}.`}</p></li>`)}</ul>` : html`<p class="vazio">Uma meta tem valor e prazo. O app calcula quanto guardar por mês.</p>`}</section>` };
@@ -128,12 +136,12 @@ const telas = {
       corpo: html`${cabecalho('Suporte')}
       <section class="faixa"><h2 class="topo">Tire uma dúvida</h2><label class="estreito">Escreva a dúvida, um valor ou o nome de um lançamento<input id="s-duvida" type="search" value="${ui.duvida}" placeholder="Exemplo: fatura em dobro" autocomplete="off" enterkeyhint="search"></label><div id="respostas"></div>
         <p class="suave pequeno texto" style="margin-top:16px">As respostas são prontas e usam os seus lançamentos. Nada do que você escreve ou abre aqui sai ${aparelho ? 'do aparelho' : 'do seu navegador'}.</p></section>
-      <section class="faixa"><div class="topo"><h2>Conferência</h2>${e.conferidos.length > 0 && html`<button class="elo" data-acao="rever-conferidos">Rever os que marquei como certos</button>`}</div>
+      <section class="faixa pela-compra"><div class="topo"><h2>Conferência</h2>${e.conferidos.length > 0 && html`<button class="elo" data-acao="rever-conferidos">Rever os que marquei como certos</button>`}</div>
         ${casos ? html`<p class="suave texto">O app comparou os últimos 12 meses e achou ${casos} ${casos === 1 ? 'caso' : 'casos'} para você olhar. São suspeitas, não erros confirmados.</p>${grupos.map((g) => html`<div class="grupo"><h3>${g.titulo} <span class="suave">(${g.casos.length})</span></h3><p class="suave pequeno texto">${g.texto}</p>${g.casos.slice(0, ui.abertos === g.tipo ? 999 : 5).map((c) => html`<div class="caso"><ul class="lista">${c.itens.map((l) => linhaLancamento(l, true))}</ul><p class="decidir">${c.corrigir && html`<button class="elo" data-corrigir="${c.chave}">${c.corrigir.rotulo}</button>`}<button class="elo" data-certo="${c.chave}">Está certo assim</button></p></div>`)}${g.casos.length > 5 && ui.abertos !== g.tipo && html`<button class="botao" data-abertos="${g.tipo}">Mostrar os ${g.casos.length}</button>`}</div>`)}`
-        : html`<p class="texto">Nada suspeito nos últimos 12 meses.</p><p class="suave pequeno texto" style="margin-top:4px">O app procura pagamento de fatura contado como gasto, cobranças iguais, lançamento digitado em dobro e transferência entre as suas contas.</p>`}</section>
+        : html`<p class="texto">Nada suspeito nos últimos 12 meses.</p><p class="suave pequeno texto" style="margin-top:4px">O app procura pagamento de fatura somado nas categorias, cobranças iguais, lançamento digitado em dobro e transferência entre as suas contas.</p>`}</section>
       <section class="faixa"><h2 class="topo">Comparar com o extrato ou a fatura</h2><p class="suave texto">Baixe o arquivo no banco, em PDF, OFX ou CSV, e escolha a conta. O app mostra o que está em um e falta no outro. O arquivo não é guardado, e nada é alterado.</p>
         ${comparaveis.length ? html`<form data-envio="comparar" class="comparar"><label>Conta ou cartão<select id="a-conta" name="contaId">${opcoes(comparaveis.map((c) => [c.id, juntar(c.nome, c.final && `final ${c.final}`)]), ui.arquivo?.contaId)}</select></label><label>Arquivo<input id="a-arquivo" name="arquivo" type="file" accept=".pdf,.ofx,.csv,.txt,application/pdf,text/csv,text/plain,application/x-ofx"></label><label>Senha do PDF (se tiver)<input id="a-senha" name="senha" type="password" autocomplete="off"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Comparar</button></div></form>` : html`<p class="vazio">Conecte um banco para ter com o que comparar.</p>`}
-        <div id="comparacao">${ui.arquivo && resultadoDaComparacao()}</div></section>`,
+        <div id="comparacao" class="pela-compra">${ui.arquivo && resultadoDaComparacao()}</div></section>`,
       depois: desenharRespostas,
     };
   },
@@ -161,17 +169,22 @@ const telas = {
   },
 };
 
+const TIPOS = { conta: (l) => l.naConta, cartao: (l) => l.compraNoCartao, neutro: (l) => !l.naConta && !l.contabiliza };
 function filtrados() {
   const f = ui.filtro, busca = n.normalizar(f.busca), valor = n.lerValor(f.busca), desde = n.somarMeses(n.mesDe(hoje), -11);
   return e.lancamentos.filter((l) => (f.periodo === 'mes' ? n.mesDe(l.data) === ui.mes : f.periodo === 'ano' ? n.mesDe(l.data) >= desde : true)
-    && (!f.conta || l.contaId === f.conta) && (!f.categoria || l.categoria.id === f.categoria) && (!f.natureza || l.natureza === f.natureza)
+    && (!f.conta || l.contaId === f.conta) && (!f.categoria || l.categoria.id === f.categoria) && (!f.natureza || (TIPOS[f.natureza] ? TIPOS[f.natureza](l) : l.natureza === f.natureza))
     && (!busca || n.normalizar(`${l.titulo} ${l.descricao} ${l.nota ?? ''}`).includes(busca) || (valor != null && Math.abs(l.valor) === Math.abs(valor))));
 }
 function desenharExtrato() {
-  const lista = filtrados(), dias = new Map();
+  const lista = filtrados(), dias = new Map(), f = ui.filtro, inteiro = !f.busca && !f.conta && !f.categoria && !f.natureza;
+  // Quem filtra por cartão, categoria ou nome quer saber quanto gastou ali: a soma passa a ser a das compras.
+  const compras = lista.some((l) => l.contabiliza) && Boolean(f.busca || f.categoria || ['cartao', 'despesa', 'receita'].includes(f.natureza) || e.contas.some((c) => c.id === f.conta && c.tipo === 'CREDIT'));
+  const total = (ls, campo) => ls.filter((l) => l[campo]).reduce((s, l) => s + l.valor, 0);
+  const doDia = (ls) => { if (compras) return comSinal(total(ls, 'contabiliza')); const conta = total(ls, 'naConta'), cartao = total(ls, 'compraNoCartao'); return html`${(conta !== 0 || !cartao) && comSinal(conta)}${cartao !== 0 && html`<small>${comSinal(cartao)} no cartão</small>`}`; };
   for (const l of lista.slice(0, ui.limite)) dias.set(l.data, [...(dias.get(l.data) ?? []), l]);
-  por($('#extrato'), lista.length ? html`${trio(n.resumir(lista))}<div class="topo" style="margin:0"><span class="suave pequeno">${lista.length} ${lista.length === 1 ? 'lançamento' : 'lançamentos'}</span>${!demo && html`<button class="elo" data-acao="exportar">Baixar planilha (CSV)</button>`}</div>
-    ${[...dias].map(([d, ls]) => html`<h3 class="dia"><span>${inicial(diaSemana(d))}${d.slice(0, 4) !== hoje.slice(0, 4) && ` de ${d.slice(0, 4)}`}</span><span>${lista.length <= ui.limite && comSinal(ls.filter((l) => l.contabiliza).reduce((s, l) => s + l.valor, 0))}</span></h3><ul class="lista">${ls.map((l) => linhaLancamento(l))}</ul>`)}
+  por($('#extrato'), lista.length ? html`${compras ? html`${trio(n.resumirCompras(lista), 'Diferença', 'Receitas', 'Gastos')}<p class="suave pequeno" style="margin:-10px 0 18px">Soma dos lançamentos filtrados, no dia de cada compra, inclusive no cartão.</p>` : trio(n.resumir(lista))}${inteiro && ressalva(n.resumir(lista), f.periodo === 'mes' && nomeDoMes(ui.mes))}<div class="topo" style="margin:0"><span class="suave pequeno">${lista.length} ${lista.length === 1 ? 'lançamento' : 'lançamentos'}</span>${!demo && html`<button class="elo" data-acao="exportar">Baixar planilha (CSV)</button>`}</div>
+    ${[...dias].map(([d, ls]) => html`<h3 class="dia"><span>${inicial(diaSemana(d))}${d.slice(0, 4) !== hoje.slice(0, 4) && ` de ${d.slice(0, 4)}`}</span><span>${lista.length <= ui.limite && doDia(ls)}</span></h3><ul class="lista ${compras ? 'pela-compra' : ''}">${ls.map((l) => linhaLancamento(l))}</ul>`)}
     ${lista.length > ui.limite && html`<p style="margin-top:20px"><button class="botao" data-acao="mostrar-mais">Mostrar mais ${Math.min(150, lista.length - ui.limite)}</button></p>`}`
     : html`<div class="vazio">Nada encontrado com esses filtros.<br><button class="botao" data-acao="limpar-filtros">Limpar filtros</button></div>`);
 }
@@ -197,7 +210,7 @@ function editarFatura(f, contaId = f.contaId) {
 }
 
 /* ---------- suporte ---------- */
-const tabelaDoMes = () => { const c = composicaoDoMes(e, ui.mes, hoje); return html`<table class="conta-do-mes"><caption>${inicial(mesLongo(ui.mes))}</caption><tbody><tr><td>Gastos pela conta</td><td>${dinheiro(c.conta)}</td></tr><tr><td>Compras no cartão</td><td>${dinheiro(c.cartao)}</td></tr><tr class="soma"><td>Saiu</td><td>${dinheiro(c.saiu)}</td></tr>${[['Pagamento de fatura', c.faturas], ['Entre minhas contas', c.entreContas], ['Aplicações', c.aplicacoes], ['Ignorados', c.ignorados]].filter(([, v]) => v).map(([t, v]) => html`<tr class="suave"><td>${t}, fora da soma</td><td>${dinheiro(v)}</td></tr>`)}</tbody></table>`; };
+const tabelaDoMes = () => { const c = composicaoDoMes(e, ui.mes, hoje); return html`<table class="conta-do-mes"><caption>${inicial(mesLongo(ui.mes))}</caption><tbody><tr><td>Gastos pela conta</td><td>${dinheiro(c.conta)}</td></tr><tr><td>Faturas pagas</td><td>${dinheiro(c.faturas)}</td></tr><tr class="soma"><td>Saiu</td><td>${dinheiro(c.saiu)}</td></tr>${[['Compras no cartão', c.cartao], ['Entre minhas contas', c.entreContas], ['Aplicações', c.aplicacoes], ['Ignorados', c.ignorados]].filter(([, v]) => v).map(([t, v]) => html`<tr class="suave"><td>${t}, fora da soma</td><td>${dinheiro(v)}</td></tr>`)}</tbody></table>`; };
 const resposta = (q, aberta) => html`<li><details ${aberta ? html`open` : ''}><summary>${q.p}</summary>${q.r(e, hoje).filter(Boolean).map((t) => html`<p>${t}</p>`)}${q.composicao && tabelaDoMes()}</details></li>`;
 function desenharRespostas() {
   const texto = ui.duvida.trim();

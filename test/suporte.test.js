@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { comparar, emLinhas, lerCsv, lerDocumento, lerLinhas, lerOfx } from '../public/js/documento.js';
-import { preparar } from '../public/js/nucleo.js';
+import { despesasPorCategoria, paraCsv, preparar, resumirCompras, resumoDoMes } from '../public/js/nucleo.js';
 import { composicaoDoMes, conferir, explicar, PERGUNTAS, procurar } from '../public/js/suporte.js';
 
 const HOJE = '2026-12-20'; let seq = 0;
@@ -13,10 +13,30 @@ const tipos = (e) => conferir(e, HOJE).map((g) => [g.tipo, g.casos.length]);
 test('explica o par do pagamento de fatura', () => {
   const e = com([t('banco', '2026-12-01', -321450, 'PAGAMENTO CARTAO CREDITO', 'pagamento-cartao', { pareada: 1 }), t('visa', '2026-12-01', 321450, 'PAGAMENTO DE FATURA', 'pagamento-cartao', { pareada: 1, status: 'PENDING' }), t('visa', '2026-11-20', -321450, 'Loja')]);
   const [sai, entra, compra] = ['banco', 'visa', 'visa'].map((c, i) => e.lancamentos.find((l) => l.contaId === c && (i !== 2 || l.valor < 0) && (i !== 1 || l.valor > 0)));
-  for (const l of [sai, entra]) { const x = explicar(l, e, HOJE); assert.equal(x.conta, false); assert.match(x.frase, /pagamento de fatura/); assert.match(x.detalhes.join(' '), /O outro lado é/); }
-  assert.match(explicar(entra, e, HOJE).detalhes.join(' '), /ainda não confirmou/); assert.match(explicar(compra, e, HOJE).frase, /Conta no "Saiu" de novembro de 2026/);
+  for (const [l, conta, frase] of [[sai, true, /Conta no "Saiu" de dezembro de 2026: é o pagamento da fatura/], [entra, false, /Fora das somas: é o cartão recebendo/]]) { const x = explicar(l, e, HOJE); assert.equal(x.conta, conta); assert.match(x.frase, frase); assert.match(x.detalhes.join(' '), /O outro lado é/); }
+  assert.match(explicar(entra, e, HOJE).detalhes.join(' '), /ainda não confirmou/); assert.match(explicar(compra, e, HOJE).frase, /conta nos gastos de novembro de 2026, em Compras. No "Saiu", entra quando a fatura é paga/); assert.equal(explicar(compra, e, HOJE).conta, false);
   assert.deepEqual(tipos(e), []);
-  const c = composicaoDoMes(e, '2026-12', HOJE); assert.deepEqual([c.saiu, c.faturas], [0, 321450]); assert.equal(composicaoDoMes(e, '2026-11', HOJE).cartao, 321450);
+  const c = composicaoDoMes(e, '2026-12', HOJE); assert.deepEqual([c.saiu, c.conta, c.faturas, c.cartao], [321450, 0, 321450, 0]); const nov = composicaoDoMes(e, '2026-11', HOJE); assert.deepEqual([nov.saiu, nov.cartao], [0, 321450]);
+});
+test('Saiu segue a conta, categorias seguem a compra, e o resultado pelas compras mostra o mês no vermelho', () => {
+  // Aluguel pela conta e mercado no cartão em novembro; a fatura é paga em dezembro.
+  const e = com([t('banco', '2026-11-05', 200000, 'Salário', 'salario'), t('banco', '2026-11-05', -150000, 'Aluguel', 'moradia'), t('visa', '2026-11-20', -80000, 'Mercado X', 'mercado'),
+    t('banco', '2026-12-10', -80000, 'PAGTO CARTAO', 'pagamento-cartao', { pareada: 1 }), t('visa', '2026-12-10', 80000, 'Pagamento recebido', 'pagamento-cartao', { pareada: 1 })]);
+  const nov = resumoDoMes(e.lancamentos, '2026-11', HOJE), dez = resumoDoMes(e.lancamentos, '2026-12', HOJE);
+  assert.deepEqual([nov.entrou, nov.saiu, nov.resultado, nov.cartao, nov.faturas, nov.porCompra], [200000, 150000, 50000, 80000, 0, -30000]);
+  assert.deepEqual([dez.entrou, dez.saiu, dez.resultado, dez.cartao, dez.faturas, dez.porCompra], [0, 80000, -80000, 0, 80000, 0]);
+  assert.deepEqual(despesasPorCategoria(e.lancamentos, '2026-11', HOJE).map((x) => [x.categoria.id, x.total]), [['moradia', 150000], ['mercado', 80000]]);
+  assert.deepEqual(despesasPorCategoria(e.lancamentos, '2026-12', HOJE), []);
+  assert.equal(nov.resultado + dez.resultado, nov.porCompra + dez.porCompra); // com a fatura paga, as duas medidas chegam ao mesmo lugar
+  assert.deepEqual(paraCsv(e.lancamentos).split('\r\n').map((x) => x.split(';').at(-1)).sort(), ['Compra no cartão', 'Entrou', 'Fora das somas', 'Saiu', 'Saiu', 'Soma em']);
+});
+test('estorno, crédito, ignorado, dólar, previsto e carteira: cada um na soma certa', () => {
+  const e = com([t('visa', '2026-12-02', -10000, 'Loja'), t('visa', '2026-12-03', 4000, 'Estorno', 'mercado'), t('visa', '2026-12-04', 500, 'Cashback', 'outras-receitas'), t('visa', '2026-12-05', -7000, 'Dobro', 'compras', { ignorada: 1 }), t('visa', '2026-12-05', -9000, 'Hotel', 'viagem', { moeda: 'USD' }),
+    t('visa', '2026-12-28', -3000, 'Loja 2/3', 'compras', { parcela: 2, parcelas: 3 }), t('carteira', '2026-12-06', -2000, 'Feira', 'mercado', { origem: 'manual' }), t('banco', '2026-12-07', -60000, 'BOLETO', 'cartao-externo'), t('banco', '2026-12-08', -5000, 'Pix', 'entre-contas'), t('banco', '2026-12-29', -1000, 'Luz', 'moradia')]);
+  const r = resumoDoMes(e.lancamentos, '2026-12', HOJE);
+  assert.deepEqual([r.entrou, r.saiu, r.faturas, r.cartao, r.porCompra], [0, 62000, 0, 5500, -67500]); assert.deepEqual([r.previsto.saiu, r.previsto.cartao], [1000, 3000]);
+  assert.equal(r.porCompra, resumirCompras(e.lancamentos.filter((l) => l.data <= HOJE)).resultado);
+  for (const [d, f] of [['Estorno', /Reduz os gastos.*fatura menor/], ['Cashback', /Não entra no "Entrou"/], ['Dobro', /Ignorar/], ['Hotel', /outra moeda/], ['Loja 2/3', /prevista para/], ['Feira', /Conta no "Saiu"/], ['BOLETO', /Conta no "Saiu"/], ['Pix', /mudou de uma conta/], ['Luz', /Previsto para/]]) assert.match(explicar(e.lancamentos.find((l) => l.descricao === d), e, HOJE).frase, f, d);
 });
 test('conferência acha o que conta em dobro e não acusa o que é normal', () => {
   const pix = t('banco', '2026-12-08', -123456, 'PIX ENVIADO', 'transferencias'), faturas = [{ id: 'f', contaId: 'visa', vencimento: '2026-12-10', fechamento: '2026-12-01', total: 123456, pago: 0 }];
@@ -29,11 +49,12 @@ test('conferência acha o que conta em dobro e não acusa o que é normal', () =
   assert.deepEqual(tipos(com([t('carteira', '2026-12-08', -4200, 'Almoço', 'alimentacao', { origem: 'manual' }), t('visa', '2026-12-09', -4200, 'RESTAURANTE')])), [['manual', 1]]);
   assert.deepEqual(tipos(com([t('banco', '2026-12-08', -70000, 'PIX', 'transferencias'), t('banco2', '2026-12-08', 70000, 'PIX', 'transferencias')])), [['entre', 1]]);
   assert.deepEqual(tipos(com([t('visa', '2026-10-08', -100, 'x'), t('banco', '2026-12-08', -70000, 'PGTO CARTAO', 'pagamento-cartao')])), [['orfao', 1]]);
+  assert.deepEqual(tipos(com([t('visa', '2026-10-08', -100, 'x'), t('banco', '2026-12-08', -70000, 'PGTO CARTAO', 'entre-contas'), t('banco', '2026-12-09', -8000, 'Pix para mim', 'entre-contas')])), [['fora', 1]]);
   const e = com([pix], { faturas }), [{ casos: [{ chave }] }] = conferir(e, HOJE); assert.deepEqual(conferir({ ...e, conferidos: [chave] }, HOJE), []);
 });
 test('perguntas: acha a resposta certa, o lançamento pelo valor e pelo nome', () => {
   const e = com([t('visa', '2026-12-08', -321450, 'UBER TRIP'), t('visa', '2026-12-09', -100, 'Padaria')]), primeira = (s) => procurar(s, e).respostas[0]?.p;
-  for (const [s, r] of [['fatura em dobro', /contada duas vezes/], ['fui cobrado 2x', /cobrado duas vezes/], ['por que está cinza?', /cinza/], ['estorno', /estorno/], ['pendente', /pendente/], ['não reconheço essa compra', /Não reconheço/], ['cartão que não conecta', /não está conectado/], ['parcelas', /parcelas/], ['falta uma compra', /Falta/]]) assert.match(primeira(s) ?? '', r, s);
+  for (const [s, r] of [['fatura em dobro', /contada duas vezes/], ['fui cobrado 2x', /cobrado duas vezes/], ['por que está cinza?', /cinza/], ['estorno', /estorno/], ['pendente', /pendente/], ['não reconheço essa compra', /Não reconheço/], ['cartão que não conecta', /não está conectado/], ['parcelas', /parcelas/], ['falta uma compra', /Falta/], ['gastei mais do que ganhei?', /Gastei mais/], ['mês no vermelho', /Gastei mais/], ['por que o saiu é diferente', /"Saiu"/]]) assert.match(primeira(s) ?? '', r, s);
   assert.equal(procurar('o que é 3.214,50?', e).lancamentos[0].descricao, 'UBER TRIP'); assert.equal(procurar('uber duas vezes', e).lancamentos.length, 1); assert.equal(procurar('fatura', e).lancamentos.length, 0);
   assert.deepEqual(procurar('xyzw', e), { respostas: [], lancamentos: [] });
   for (const q of PERGUNTAS) assert.ok(q.r(e, HOJE).filter(Boolean).length, q.p);

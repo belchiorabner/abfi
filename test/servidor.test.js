@@ -95,7 +95,7 @@ test('primeira sincronização: sinais, páginas, fatura paga e investimentos', 
   assert.equal(v.salario.valor, 500000); assert.equal(v.luz.valor, -12010); assert.equal(v.mercado.valor, -20000); assert.equal(v['credito-recebido'].valor, 65040);
   assert.equal(v['pagou-fatura'].categoria.id, 'pagamento-cartao'); assert.equal(v['credito-recebido'].categoria.id, 'pagamento-cartao');
   const r = resumoDoMes(e.lancamentos, '2026-12', HOJE);
-  assert.deepEqual([r.entrou, r.saiu], [500000, 12010 + 20000 + 9000]);
+  assert.deepEqual([r.entrou, r.saiu, r.faturas, r.cartao], [500000, 12010 + 65040, 65040, 20000 + 9000]);
   assert.equal(e.investimentos.length, 501); assert.equal(e.investimentos[0].saldo, 1050);
   assert.deepEqual(e.historico, [{ data: HOJE, contas: 150055, cartoes: 80000, investimentos: 501 * 1050, bens: 0 }]);
   assert.equal(e.contas.find((c) => c.id === 'cartao').vencimento, '2027-01-10');
