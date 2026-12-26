@@ -12,8 +12,14 @@ export function abrirBanco(caminho) {
   const preparar = (sql) => cache.get(sql) ?? cache.set(sql, db.prepare(sql)).get(sql);
   const b = criarBanco({
     exec: (sql) => db.exec(sql),
-    todos: (sql, p) => preparar(sql).all(...p).map((l) => ({ ...l })),
-    um: (sql, p) => { const l = preparar(sql).get(...p); return l ? { ...l } : null; },
+    todos: (sql, p) =>
+      preparar(sql)
+        .all(...p)
+        .map((l) => ({ ...l })),
+    um: (sql, p) => {
+      const l = preparar(sql).get(...p);
+      return l ? { ...l } : null;
+    },
     executar: (sql, p) => preparar(sql).run(...p),
   });
   return { ...b, fechar: () => db.close() };

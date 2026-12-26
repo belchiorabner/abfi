@@ -47,20 +47,30 @@ const NOVAS = [
 export function criarBanco(motor) {
   motor.exec('PRAGMA foreign_keys = ON;');
   motor.exec(ESQUEMA);
-  for (const [tabela, coluna, tipo] of NOVAS) if (!motor.um('SELECT 1 AS sim FROM pragma_table_info(?) WHERE name = ?', [tabela, coluna])) motor.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${tipo}`);
+  for (const [tabela, coluna, tipo] of NOVAS)
+    if (!motor.um('SELECT 1 AS sim FROM pragma_table_info(?) WHERE name = ?', [tabela, coluna]))
+      motor.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${tipo}`);
   const b = {
     todos: (sql, ...p) => motor.todos(sql, p),
     um: (sql, ...p) => motor.um(sql, p),
     executar: (sql, ...p) => motor.executar(sql, p),
     /** Insere ou atualiza só as colunas informadas; as demais (como as edições suas) ficam como estão. */
     gravar(tabela, linha, chave = 'id') {
-      const cols = Object.keys(linha), outras = cols.filter((c) => c !== chave);
+      const cols = Object.keys(linha),
+        outras = cols.filter((c) => c !== chave);
       const sql = `INSERT INTO ${tabela} (${cols}) VALUES (${cols.map(() => '?')}) ON CONFLICT(${chave}) DO ${outras.length ? `UPDATE SET ${outras.map((c) => `${c}=excluded.${c}`)}` : 'NOTHING'}`;
       return b.executar(sql, ...cols.map((c) => linha[c] ?? null));
     },
     transacao(f) {
       motor.exec('BEGIN IMMEDIATE');
-      try { const r = f(); motor.exec('COMMIT'); return r; } catch (e) { motor.exec('ROLLBACK'); throw e; }
+      try {
+        const r = f();
+        motor.exec('COMMIT');
+        return r;
+      } catch (e) {
+        motor.exec('ROLLBACK');
+        throw e;
+      }
     },
     ajuste: (chave) => b.um('SELECT valor FROM ajustes WHERE chave = ?', chave)?.valor ?? null,
     ajustar: (chave, valor) => b.gravar('ajustes', { chave, valor }, 'chave'),
@@ -70,6 +80,7 @@ export function criarBanco(motor) {
 
 /** Primeiro uso: já deixa uma conta manual para o dinheiro em espécie. */
 export function iniciar(b) {
-  if (!b.um('SELECT 1 AS sim FROM contas LIMIT 1') && !b.ajuste('iniciado')) b.gravar('contas', { id: 'c-carteira', origem: 'manual', tipo: 'BANK', nome: 'Carteira' });
+  if (!b.um('SELECT 1 AS sim FROM contas LIMIT 1') && !b.ajuste('iniciado'))
+    b.gravar('contas', { id: 'c-carteira', origem: 'manual', tipo: 'BANK', nome: 'Carteira' });
   b.ajustar('iniciado', '1');
 }

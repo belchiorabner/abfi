@@ -92,11 +92,14 @@ O próximo acesso pede uma senha nova, e os dados continuam lá.
 | `public/ocr/` | Tesseract.js 7.0.0 (Apache 2.0), com o modelo de português `4.0.0_best_int`. Fica fora da instalação no iPhone e é guardado na primeira leitura de imagem |
 | `public/pdf/` | PDF.js 5.5.207 (Mozilla, Apache 2.0). As versões de 5.6.83 até antes da 6.2.108 têm falha grave, e as 6.x pedem Safari 18 |
 | `public/js/categorias.js` | categorias do app e correspondência com as da Pluggy |
-| `public/js/app.js` | telas e formulários |
+| `public/js/app.js` | ponto de partida: monta a página e leva cada toque à tela dona dele |
+| `public/js/telas/` | uma tela por arquivo, e as peças comuns: `estado.js` (dados e escolhas), `dialogo.js` (formulários e recados), `pecas.js` (números, medidores e linhas), `leitura*.js` (Ler fatura e Ler documento) e `acesso.js` (senha e bloqueio) |
+| `public/js/tela.js` | HTML com escape automático e formatação de datas e valores |
+| `public/js/carteira.js`, `planilha.js` | leitura dos investimentos e de arquivos do Excel |
 | `public/js/motor/conversao.js` | conversão dos dados da Pluggy (sinais, datas, moeda) |
 | `public/js/motor/sincronia.js` | leitura, gravação, pareamento de pagamento de fatura e junção de conexões repetidas |
 | `public/js/motor/api.js` | rotas e validação, iguais no computador e no iPhone |
 | `public/js/motor/aparelho.js`, `cofre.js`, `sqlite.js`, `cliente.js` | só iPhone: sessão, criptografia, banco e acesso à Pluggy |
 | `server/` | só computador: servidor HTTP, senha e arquivo do banco |
 
-`npm test` roda os testes. A única dependência instalada é o SDK oficial da Pluggy; o SQLite para navegador ([sql.js](https://github.com/sql-js/sql.js), licença MIT) já vem em `public/sqlite/`. Valores são inteiros em centavos; positivo entra, negativo sai.
+`npm test` roda os testes. A única dependência instalada é o SDK oficial da Pluggy; o SQLite para navegador ([sql.js](https://github.com/sql-js/sql.js), licença MIT) já vem em `public/sqlite/`. Valores são inteiros em centavos; positivo entra, negativo sai. O código segue o formato do [Prettier](https://prettier.io), com as opções de `.prettierrc.json`.

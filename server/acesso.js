@@ -1,13 +1,22 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
-const DIAS = 30, COOKIE = 'abfi_sessao';
+const DIAS = 30,
+  COOKIE = 'abfi_sessao';
 const hash = (s) => createHash('sha256').update(s).digest('hex');
-const derivar = (senha, sal) => scryptSync(senha.normalize('NFKC'), sal, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+const derivar = (senha, sal) =>
+  scryptSync(senha.normalize('NFKC'), sal, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 
 export function criarAcesso(b) {
-  let falhas = 0, bloqueadoAte = 0;
-  const lerCookie = (req) => (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-  const cookie = (req, valor, idade) => `${COOKIE}=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${idade}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
+  let falhas = 0,
+    bloqueadoAte = 0;
+  const lerCookie = (req) =>
+    (req.headers.cookie ?? '')
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${COOKIE}=`))
+      ?.slice(COOKIE.length + 1);
+  const cookie = (req, valor, idade) =>
+    `${COOKIE}=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${idade}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   return {
     temSenha: () => b.ajuste('senha') !== null,
     definirSenha(senha) {
@@ -33,7 +42,9 @@ export function criarAcesso(b) {
     },
     valida(req) {
       const token = lerCookie(req);
-      return Boolean(token && b.um('SELECT 1 AS sim FROM sessoes WHERE hash = ? AND expira > ?', hash(token), Date.now()));
+      return Boolean(
+        token && b.um('SELECT 1 AS sim FROM sessoes WHERE hash = ? AND expira > ?', hash(token), Date.now()),
+      );
     },
     encerrar(req) {
       const token = lerCookie(req);

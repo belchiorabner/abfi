@@ -32,19 +32,41 @@ export const CATEGORIAS = [
 
 // IDs da árvore de categorias da Pluggy (GET /categories).
 const PLUGGY = {
-  '01000000': 'outras-receitas', '01010000': 'salario', '01030000': 'honorarios',
-  '02000000': 'emprestimos', '02010000': 'tarifas', '02020000': 'tarifas',
-  '02030001': 'moradia', '02030002': 'transporte', '02030003': 'educacao',
-  '03000000': 'aplicacoes', '03060000': 'rendimentos',
+  '01000000': 'outras-receitas',
+  '01010000': 'salario',
+  '01030000': 'honorarios',
+  '02000000': 'emprestimos',
+  '02010000': 'tarifas',
+  '02020000': 'tarifas',
+  '02030001': 'moradia',
+  '02030002': 'transporte',
+  '02030003': 'educacao',
+  '03000000': 'aplicacoes',
+  '03060000': 'rendimentos',
   '04000000': 'entre-contas',
-  '05000000': 'transferencias', '05100000': 'pagamento-cartao',
+  '05000000': 'transferencias',
+  '05100000': 'pagamento-cartao',
   '06000000': 'obrigacoes',
-  '07000000': 'servicos', '07020000': 'educacao', '07030000': 'saude', '07040000': 'lazer',
-  '08000000': 'compras', '08090000': 'outras-receitas',
-  '09000000': 'digital', '10000000': 'mercado', '11000000': 'alimentacao', '12000000': 'viagem',
-  '13000000': 'doacoes', '14000000': 'apostas', '15000000': 'impostos', '16000000': 'tarifas',
-  '17000000': 'moradia', '18000000': 'saude', '19000000': 'transporte', '20000000': 'seguros',
-  '21000000': 'lazer', '99999999': 'outros',
+  '07000000': 'servicos',
+  '07020000': 'educacao',
+  '07030000': 'saude',
+  '07040000': 'lazer',
+  '08000000': 'compras',
+  '08090000': 'outras-receitas',
+  '09000000': 'digital',
+  10000000: 'mercado',
+  11000000: 'alimentacao',
+  12000000: 'viagem',
+  13000000: 'doacoes',
+  14000000: 'apostas',
+  15000000: 'impostos',
+  16000000: 'tarifas',
+  17000000: 'moradia',
+  18000000: 'saude',
+  19000000: 'transporte',
+  20000000: 'seguros',
+  21000000: 'lazer',
+  99999999: 'outros',
 };
 
 /** Procura o ID exato; se não houver, sobe para a subcategoria e depois para o grupo. */
@@ -57,15 +79,39 @@ export function categoriaDaPluggy(id) {
 // Palpite pelo nome da loja, para o que é lido de uma fatura. A ordem importa: o mais específico vem antes.
 const PELO_NOME = [
   ['tarifas', /\b(anuidade|iof|juros|multa|encargos?|tarifas?|mora)\b/],
-  ['alimentacao', /\b(ifood|ifd|uber ?eats|rappi|aiqfome|ze delivery|restaurante?|rest|churrasc\w*|lanch\w*|pizz\w*|(ham)?burg\w*|mc ?donald\w*|arcos dourados|subway|outback|starbucks|cafe\w*|padaria|panific\w*|confeitaria|doceria|sorvet\w*|acai|sushi|temak\w*|bar|boteco|bistro|cantina|delivery)\b/],
-  ['transporte', /^99\b|\b(uber|99 ?(app|pop|taxis?|tecnologia)|cabify|(auto )?posto|combust\w*|ipiranga|shell|estaciona\w*|parking|estapar|sem parar|veloe|conectcar|pedagio|metro|metrorio|cptm|bilhete unico|sptrans|riocard)\b/],
-  ['compras', /\b(mercado ?livre|meli|amazon(?! ?prime)|amzn|shopee|shein|aliexpress|magalu|magazine ?luiza|americanas|casas bahia|renner|riachuelo|c ?& ?a|zara|centauro|decathlon|netshoes|leroy merlin|tok ?stok|kabum|fast ?shop|livraria|papelaria|petz|cobasi|pet ?shop|boticario|sephora|nike|adidas)\b/],
-  ['mercado', /\b(super ?mercados?|hiper ?mercados?|mini ?mercados?|mercado(?! ?pago)|mercearia|carrefour|pao de acucar|assai|atacad\w*|sams club|st marche|zaffari|hortifruti|sacolao|quitanda|acougue|emporio|oxxo)\b/],
-  ['saude', /\b(farmacias?|drogarias?|drogasil|droga ?raia|raia|pague menos|panvel|laborat\w*|clinica\w*|hospital|medic[oa]s?|odonto\w*|dentista|fisio\w*|psico\w*|academia|smart ?fit|wellhub|gympass|total ?pass|unimed|plano de saude)\b/],
-  ['digital', /\b(netflix|spotify|prime video|amazon ?prime|disney|hbo|globoplay|deezer|youtube|google|apple|itunes|icloud|microsoft|xbox|playstation|steam|openai|chatgpt|claude|canva|adobe|dropbox|kindle|audible|streaming)\b/],
+  [
+    'alimentacao',
+    /\b(ifood|ifd|uber ?eats|rappi|aiqfome|ze delivery|restaurante?|rest|churrasc\w*|lanch\w*|pizz\w*|(ham)?burg\w*|mc ?donald\w*|arcos dourados|subway|outback|starbucks|cafe\w*|padaria|panific\w*|confeitaria|doceria|sorvet\w*|acai|sushi|temak\w*|bar|boteco|bistro|cantina|delivery)\b/,
+  ],
+  [
+    'transporte',
+    /^99\b|\b(uber|99 ?(app|pop|taxis?|tecnologia)|cabify|(auto )?posto|combust\w*|ipiranga|shell|estaciona\w*|parking|estapar|sem parar|veloe|conectcar|pedagio|metro|metrorio|cptm|bilhete unico|sptrans|riocard)\b/,
+  ],
+  [
+    'compras',
+    /\b(mercado ?livre|meli|amazon(?! ?prime)|amzn|shopee|shein|aliexpress|magalu|magazine ?luiza|americanas|casas bahia|renner|riachuelo|c ?& ?a|zara|centauro|decathlon|netshoes|leroy merlin|tok ?stok|kabum|fast ?shop|livraria|papelaria|petz|cobasi|pet ?shop|boticario|sephora|nike|adidas)\b/,
+  ],
+  [
+    'mercado',
+    /\b(super ?mercados?|hiper ?mercados?|mini ?mercados?|mercado(?! ?pago)|mercearia|carrefour|pao de acucar|assai|atacad\w*|sams club|st marche|zaffari|hortifruti|sacolao|quitanda|acougue|emporio|oxxo)\b/,
+  ],
+  [
+    'saude',
+    /\b(farmacias?|drogarias?|drogasil|droga ?raia|raia|pague menos|panvel|laborat\w*|clinica\w*|hospital|medic[oa]s?|odonto\w*|dentista|fisio\w*|psico\w*|academia|smart ?fit|wellhub|gympass|total ?pass|unimed|plano de saude)\b/,
+  ],
+  [
+    'digital',
+    /\b(netflix|spotify|prime video|amazon ?prime|disney|hbo|globoplay|deezer|youtube|google|apple|itunes|icloud|microsoft|xbox|playstation|steam|openai|chatgpt|claude|canva|adobe|dropbox|kindle|audible|streaming)\b/,
+  ],
   ['educacao', /\b(escola|colegio|faculdade|universidade|cursos?|udemy|alura|coursera|hotmart)\b/],
-  ['viagem', /\b(latam|gol|azul(?! seguros)|booking|airbnb|hote(l|is)|pousada|hostel|decolar|123 ?milhas|maxmilhas|smiles|hurb|cvc|expedia|clickbus|buser|localiza|movida|unidas)\b/],
-  ['lazer', /\b(cinema\w*|cinemark|cinepolis|kinoplex|ingressos?|ingresso\.com|sympla|eventim|ticketmaster|teatro|parque)\b/],
+  [
+    'viagem',
+    /\b(latam|gol|azul(?! seguros)|booking|airbnb|hote(l|is)|pousada|hostel|decolar|123 ?milhas|maxmilhas|smiles|hurb|cvc|expedia|clickbus|buser|localiza|movida|unidas)\b/,
+  ],
+  [
+    'lazer',
+    /\b(cinema\w*|cinemark|cinepolis|kinoplex|ingressos?|ingresso\.com|sympla|eventim|ticketmaster|teatro|parque)\b/,
+  ],
   ['seguros', /\b(seguros?|seguradora|sulamerica|tokio marine)\b/],
   ['impostos', /\b(ipva|iptu|darf|detran|receita federal)\b/],
   ['moradia', /\b(aluguel|condominio|enel|cpfl|cemig|sabesp|copasa|sanepar|comgas|energia eletrica)\b/],
@@ -73,6 +119,10 @@ const PELO_NOME = [
   ['doacoes', /\b(doacao|doacoes|unicef|medicos sem fronteiras)\b/],
 ];
 // "PAG*Padaria" é a padaria, e não a maquininha.
-const MAQUININHA = /^(mercado ?pago|mercadopago|mp|pag ?seguro|pag|pg|ec|ton|stone|sumup|infinitepay|picpay|paypal|ebn|dl|dm|htm) ?\*+ ?/;
+const MAQUININHA =
+  /^(mercado ?pago|mercadopago|mp|pag ?seguro|pag|pg|ec|ton|stone|sumup|infinitepay|picpay|paypal|ebn|dl|dm|htm) ?\*+ ?/;
 /** `texto` já normalizado, sem acento e em minúsculas. Devolve uma categoria ou null. */
-export const palpite = (texto) => { const t = texto.replace(MAQUININHA, '').replace(/[*_\-/]+/g, ' '); return PELO_NOME.find(([, re]) => re.test(t))?.[0] ?? null; };
+export const palpite = (texto) => {
+  const t = texto.replace(MAQUININHA, '').replace(/[*_\-/]+/g, ' ');
+  return PELO_NOME.find(([, re]) => re.test(t))?.[0] ?? null;
+};
