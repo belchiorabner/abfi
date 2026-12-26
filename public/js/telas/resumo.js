@@ -1,10 +1,13 @@
 // Resumo: patrimônio, avisos, o mês, os gastos por categoria, as contas e os bens.
+import { fixasParaAvisar, preverFimDoMes } from '../fixas.js';
 import { barras, linha } from '../graficos.js';
 import {
   avisos,
   despesasPorCategoria,
+  diasEntre,
   lerValor,
   liquido,
+  mediaPorCategoria,
   mesDe,
   patrimonio,
   resumoDoMes,
@@ -74,6 +77,7 @@ function secaoAvisos() {
   const lista = avisos(dados, hoje, dinheiro, dataCurta),
     emDobro = conferir(dados, hoje).filter((g) => ['fatura', 'repetido', 'manual'].includes(g.tipo)),
     casos = soma(emDobro, (g) => g.casos.length);
+  lista.push(...avisosDeFixas());
   if (casos)
     lista.push({
       critico: false,
@@ -89,6 +93,18 @@ function secaoAvisos() {
     </ul>
   </section>`
   );
+}
+
+function avisosDeFixas() {
+  const quando = (d) => ({ 0: 'hoje', 1: 'amanhã' })[diasEntre(hoje, d)] ?? `em ${diasEntre(hoje, d)} dias`;
+  return fixasParaAvisar(dados, hoje).map(({ fixa, valor, vencimento, situacao }) => ({
+    critico: true,
+    texto:
+      situacao === 'atrasada'
+        ? `${fixa.nome} venceu em ${dataCurta(vencimento)}, e ainda não achei o pagamento`
+        : `${fixa.nome}, de ${dinheiro(-valor)}, vence ${quando(vencimento)}`,
+    rota: 'planejamento',
+  }));
 }
 
 const colunaMes = (mes, serie) =>
@@ -117,14 +133,16 @@ function colunaCategorias() {
     total = (lista) => soma(lista, (c) => c.total),
     gasto = total(categorias),
     maior = Math.max(1, ...categorias.map((c) => c.total)),
+    media = mediaPorCategoria(dados.lancamentos, ui.mes, hoje),
     demais = categorias.slice(CATEGORIAS_A_VISTA);
   const linhaCategoria = (c) =>
     html`<li>
       <div class="rotulo"><span>${c.categoria.nome}</span><span>${dinheiro(c.total)}<em>${gasto > 0 && c.total > 0 && porcento(c.total / gasto)}</em></span></div>
       ${barra(c.total / maior)}
+      ${media && html`<p class="suave pequeno perto-da-media">${pelaMedia(c.total, media.de(c.categoria.id))}</p>`}
     </li>`;
   const lista = () =>
-    html`<p class="suave pequeno sob-titulo">${dinheiro(gasto)} em gastos, no dia de cada compra, inclusive no cartão. Por isso pode ser diferente do "Saiu".</p>
+    html`<p class="suave pequeno sob-titulo">${dinheiro(gasto)} em gastos, no dia de cada compra, inclusive no cartão. Por isso pode ser diferente do "Saiu".${media && ` A média é a dos ${media.meses} meses anteriores${media.ateDia ? `, até o dia ${media.ateDia} de cada um` : ''}.`}</p>
       <ul class="rank">${categorias.slice(0, CATEGORIAS_A_VISTA).map(linhaCategoria)}</ul>
       ${
         demais.length > 0 &&
@@ -139,14 +157,27 @@ function colunaCategorias() {
   </div>`;
 }
 
+/** O gasto da categoria diante do costume. Diferença pequena não é notícia. */
+function pelaMedia(total, media) {
+  const diferenca = total - media;
+  if (!media) return 'sem gasto nos meses anteriores';
+  if (Math.abs(diferenca) < Math.max(1000, Math.abs(media) * 0.1)) return 'na média';
+  return `${dinheiro(Math.abs(diferenca))} ${diferenca > 0 ? 'acima' : 'abaixo'} da média`;
+}
+
 function colunaContas() {
   const contas = dados.contas.filter((c) => c.ativa && c.tipo === 'BANK');
   return html`<div>
     <div class="topo"><h2>Contas</h2><button class="elo" data-acao="nova-conta">Adicionar conta manual</button></div>
     ${contas.length ? html`<ul class="lista">${contas.map(linhaConta)}</ul>` : html`<p class="vazio">Nenhuma conta ainda.</p>`}
+    ${dados.fixas.length > 0 && fraseDaPrevisao()}
     <div class="topo bens"><h2>Bens</h2><button class="elo" data-acao="novo-bem">Adicionar bem</button></div>
     ${dados.bens.length ? html`<ul class="lista">${dados.bens.map(linhaBem)}</ul>` : html`<p class="vazio">Imóveis, veículos e o que mais fizer parte do seu patrimônio.</p>`}
   </div>`;
+}
+function fraseDaPrevisao() {
+  const { fim, sobra } = preverFimDoMes(dados, hoje);
+  return html`<p class="suave pequeno mt-12">No fim de ${nomeDoMes(fim)}, deve sobrar <b class="${sobra < 0 && 'alerta'}">${dinheiro(sobra)}</b>, sem contar os gastos do dia a dia. <a class="na-frase" href="#planejamento">Ver a conta</a></p>`;
 }
 function linhaConta(c) {
   const detalhe = juntar(

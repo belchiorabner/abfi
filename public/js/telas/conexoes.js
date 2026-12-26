@@ -6,6 +6,7 @@ import { VERSAO } from '../versao.js';
 import { abrir, avisar, campoEscolha, campoLista, campoSenha, campoTexto, confirmar, enviar } from './dialogo.js';
 import { dados, desenhar, hoje } from './estado.js';
 import { cabecalho, opcoesCategoria } from './pecas.js';
+import * as rosto from './rosto.js';
 
 const PASSPORT = 'https://passport.pluggy.ai';
 
@@ -207,6 +208,7 @@ const secaoAcesso = () =>
   html`<section class="faixa">
     <h2 class="topo">Acesso ao app</h2>
     <div class="acoes">
+      ${aparelho && rosto.botaoDoRosto()}
       <button class="botao" data-acao="trocar-senha">Trocar senha</button>
       <button class="botao" data-acao="sair">${aparelho ? 'Bloquear' : 'Sair'}</button>
       ${aparelho && html`<button class="botao perigo" data-acao="apagar-tudo">Apagar tudo</button>`}
@@ -216,11 +218,12 @@ const secaoAcesso = () =>
 function trocarSenha() {
   const campos = html`${campoSenha('atual', 'Senha atual', 'current-password')}
     ${campoSenha('nova', 'Senha nova', 'new-password')}
-    <p class="suave pequeno">${aparelho ? 'Backups antigos continuam abrindo só com a senha antiga. Faça um novo depois de trocar.' : 'Os outros aparelhos vão precisar entrar de novo.'}</p>`;
+    <p class="suave pequeno">${aparelho ? 'Backups antigos continuam abrindo só com a senha antiga. Faça um novo depois de trocar.' : 'Os outros aparelhos vão precisar entrar de novo.'}${dados.rosto === 'ativo' && ` O ${rosto.NOME_DO_ROSTO} desliga, e você pode ativar de novo em seguida.`}</p>`;
   abrir('Trocar senha', campos, (d) => enviar('PUT', 'senha', d, 'Senha trocada'));
 }
 
 export const acoes = {
+  ...rosto.acoes,
   sincronizar,
   'trocar-credenciais': tirarCredenciais,
   'nova-regra': novaRegra,

@@ -1,4 +1,4 @@
-// O que as leituras de fatura e de investimentos têm em comum: escolher o arquivo, conferir linha a linha e só então gravar.
+// O que as leituras de fatura, de extrato e de investimentos têm em comum: escolher o arquivo, conferir linha a linha e só então gravar.
 import { aparelho } from '../armazem.js';
 import { lerValor } from '../nucleo.js';
 import { html, paraCampo } from '../tela.js';
@@ -14,14 +14,15 @@ export const camposDoArquivo = ({ imagens = false } = {}) =>
     <label>Senha do PDF (se tiver)<input id="d-senha" name="senha" type="password" autocomplete="off"></label>`;
 export const NADA_SAI = html`<p class="suave pequeno">O arquivo é lido aqui mesmo: não sai ${aparelho ? 'do aparelho' : 'do seu navegador'} nem fica guardado. Antes de gravar, você confere tudo.</p>`;
 
-/** Uma linha da conferência: marcar, corrigir o valor e escolher a categoria ou a classe. */
-export const linhaLida = (i, { nome, marcado, valor, opcoes, rotulo, sub, porque }) =>
-  html`<li class="lida">
+/** Uma linha da conferência: marcar, corrigir o valor e escolher a categoria ou a classe. No extrato, também o `sentido`. */
+export const linhaLida = (i, { nome, marcado, valor, opcoes, sentido, rotulo, sub, porque }) =>
+  html`<li class="lida ${sentido && 'com-sentido'}">
     <input type="checkbox" id="m-${i}" name="m-${i}" ${marcado && html`checked`} aria-label="Incluir ${nome}">
     <label class="nome" for="m-${i}">${nome}</label>
     <input class="quanto" id="v-${i}" name="v-${i}" inputmode="decimal" autocomplete="off" value="${paraCampo(valor)}" aria-label="Valor de ${nome}">
     <span class="sub">${sub}${porque && html` <span class="porque">${porque}</span>`}</span>
     <select id="c-${i}" name="c-${i}" aria-label="${rotulo} de ${nome}">${opcoes}</select>
+    ${sentido && html`<select id="s-${i}" name="s-${i}" aria-label="Entrou ou saiu: ${nome}">${sentido}</select>`}
   </li>`;
 
 /**

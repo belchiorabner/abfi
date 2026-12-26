@@ -85,6 +85,9 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       bens: b.todos('SELECT * FROM bens ORDER BY valor - divida DESC, nome'),
       orcamentos: b.todos('SELECT * FROM orcamentos'),
       metas: b.todos('SELECT * FROM metas ORDER BY prazo IS NULL, prazo, nome'),
+      fixas: b
+        .todos('SELECT * FROM fixas ORDER BY dia, nome')
+        .map(({ meses, ...f }) => ({ ...f, meses: JSON.parse(meses) })),
       regras: b.todos('SELECT * FROM regras ORDER BY texto'),
       categorias: b.todos('SELECT * FROM categorias ORDER BY nome'),
       historico: b.todos('SELECT * FROM historico ORDER BY data'),
@@ -96,7 +99,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
   }
 
   const lancamento = (d) => ({
-    contaId: existe('contas', d.contaId, "AND origem = 'manual' AND tipo = 'BANK'").id,
+    contaId: existe('contas', d.contaId, CONTA_A_MAO).id,
     data: dia(d.data, 'a data'),
     descricao: texto(d.descricao, 'a descrição'),
     valor: inteiro(d.valor, 'o valor') || recusar('O valor não pode ser zero.'),
@@ -152,15 +155,26 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     b.gravar('contas', { id, origem: 'manual', tipo: 'CREDIT', nome: texto(nome, 'o nome', 60), saldo: 0 });
     return id;
   };
-  const CARTAO_A_MAO = "AND origem = 'manual' AND tipo = 'CREDIT'";
-  /** Uma compra lida do arquivo da fatura. `auto` é o palpite do app; `categoriaId`, o que você escolheu na conferência. */
-  const compraLida = (i, contaId, faturaId) => {
-    const data = dia(i.data, 'a data da compra'),
+  const criarConta = (nome, saldo = 0) => {
+    const id = `c-${randomUUID()}`;
+    b.gravar('contas', { id, origem: 'manual', tipo: 'BANK', nome: texto(nome, 'o nome', 60), saldo });
+    return id;
+  };
+  const CARTAO_A_MAO = "AND origem = 'manual' AND tipo = 'CREDIT'",
+    CONTA_A_MAO = "AND origem = 'manual' AND tipo = 'BANK'";
+  /**
+   * Um lançamento lido de um arquivo. `auto` é o palpite do app; `categoriaId`, o que você escolheu na conferência.
+   * `onde`: a fatura da compra ou, no extrato, a leitura em que ele veio.
+   */
+  const lancamentoLido = (i, contaId, onde) => {
+    const data = dia(i.data, 'a data do lançamento'),
       parcelado = i.parcelas != null;
     return {
       id: `f-${randomUUID()}`,
       contaId,
-      faturaId,
+      faturaId: null,
+      serie: null,
+      ...onde,
       origem: 'arquivo',
       data,
       dataOrigem: data,
@@ -174,9 +188,28 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       descricaoUsuario: null,
       nota: null,
       ignorada: 0,
-      serie: null,
       parcela: parcelado ? inteiro(i.parcela, 'a parcela', 1, 120) : null,
       parcelas: parcelado ? inteiro(i.parcelas, 'as parcelas', 1, 120) : null,
+    };
+  };
+  /** Conta fixa. `situacao` vale só para o mês dela: paga, aberta ou, vazia, o que o app achar no extrato. */
+  const fixa = (d, antes) => {
+    const alvo = opcional(d.texto, 'como aparece no extrato', 80);
+    if (alvo && alvo.length < 3) recusar('Use pelo menos 3 letras em como aparece no extrato.');
+    const meses = JSON.parse(antes?.meses ?? '{}');
+    if (d.mes != null) {
+      dia(`${d.mes}-01`, 'o mês');
+      if (['paga', 'aberta'].includes(d.situacao)) meses[d.mes] = d.situacao;
+      else delete meses[d.mes];
+    }
+    return {
+      nome: texto(d.nome, 'o nome', 60),
+      valor: inteiro(d.valor, 'o valor') || recusar('O valor não pode ser zero.'),
+      dia: inteiro(d.dia, 'o dia do vencimento', 1, 31),
+      texto: alvo,
+      noCartao: d.noCartao ? 1 : 0,
+      criadaEm: antes?.criadaEm ?? hoje(),
+      meses: JSON.stringify(meses),
     };
   };
   const meta = (d) => ({
@@ -251,21 +284,50 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     },
     'DELETE /api/lancamentos/:id': (d, id) => {
       const t = existe('transacoes', id, "AND origem IN ('manual', 'arquivo')");
-      if (d.proximas && t.serie) b.executar('DELETE FROM transacoes WHERE serie = ? AND data >= ?', t.serie, t.data);
-      else b.executar('DELETE FROM transacoes WHERE id = ?', id);
-      quitarManuais(b, hoje());
+      b.transacao(() => {
+        if (d.leitura && t.serie && t.origem === 'arquivo') {
+          // Desfazer uma leitura não muda o saldo de hoje: ele foi conferido com o banco.
+          b.executar(
+            'UPDATE contas SET saldo = saldo + (SELECT COALESCE(SUM(valor), 0) FROM transacoes WHERE serie = ? AND data <= ?) WHERE id = ?',
+            t.serie,
+            hoje(),
+            t.contaId,
+          );
+          b.executar('DELETE FROM transacoes WHERE serie = ?', t.serie);
+        } else if (d.proximas && t.serie)
+          b.executar('DELETE FROM transacoes WHERE serie = ? AND data >= ?', t.serie, t.data);
+        else b.executar('DELETE FROM transacoes WHERE id = ?', id);
+        quitarManuais(b, hoje());
+      });
     },
 
-    'POST /api/contas': (d) =>
-      b.gravar('contas', {
-        id: `c-${randomUUID()}`,
-        origem: 'manual',
-        tipo: 'BANK',
-        nome: texto(d.nome, 'o nome', 60),
-        saldo: inteiro(d.saldoInicial ?? 0, 'o saldo inicial'),
-      }),
+    // Extrato lido de um arquivo: conta, lançamentos e saldo entram juntos, ou nada entra.
+    'POST /api/extratolido': (d) => {
+      const itens = d.itens ?? [];
+      if (!Array.isArray(itens) || !(itens.length || d.saldo)) recusar('Marque pelo menos um lançamento.');
+      if (itens.length > 3000) recusar('São lançamentos demais de uma vez. O limite é 3.000: leia um período menor.');
+      b.transacao(() => {
+        const contaId = d.contaId ? existe('contas', d.contaId, CONTA_A_MAO).id : criarConta(d.nome),
+          serie = randomUUID();
+        for (const i of itens) b.gravar('transacoes', lancamentoLido(i, contaId, { serie }));
+        if (d.saldo) {
+          // O saldo inicial passa a ser o que faz a conta fechar com o banco no dia informado.
+          const { soma } = b.um(
+            'SELECT COALESCE(SUM(valor), 0) AS soma FROM transacoes WHERE contaId = ? AND data <= ?',
+            contaId,
+            dia(d.saldo.data, 'a data do saldo'),
+          );
+          b.executar('UPDATE contas SET saldo = ? WHERE id = ?', inteiro(d.saldo.valor, 'o saldo') - soma, contaId);
+        }
+        quitarManuais(b, hoje());
+      });
+    },
+
+    'POST /api/contas': (d) => {
+      criarConta(d.nome, inteiro(d.saldoInicial ?? 0, 'o saldo inicial'));
+    },
     'PATCH /api/contas/:id': (d, id) => {
-      existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'");
+      existe('contas', id, CONTA_A_MAO);
       b.executar(
         'UPDATE contas SET nome = ?, saldo = ? WHERE id = ?',
         texto(d.nome, 'o nome', 60),
@@ -274,7 +336,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       );
     },
     'DELETE /api/contas/:id': (_, id) => {
-      existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'");
+      existe('contas', id, CONTA_A_MAO);
       b.transacao(() => {
         manterPagas(b, [id]);
         b.executar('DELETE FROM contas WHERE id = ?', id);
@@ -327,7 +389,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
         else b.gravar('faturas', { id, ...fatura(d, contaId) });
         // Ler de novo a mesma fatura troca as compras dela, e o que você editou passa para as novas.
         const velhas = b.todos('SELECT * FROM transacoes WHERE faturaId = ?', id),
-          novas = d.itens.map((i) => compraLida(i, contaId, id)),
+          novas = d.itens.map((i) => lancamentoLido(i, contaId, { faturaId: id })),
           pares = casarTrocados(velhas, novas, 3);
         for (const [a, x] of pares)
           Object.assign(x, { descricaoUsuario: a.descricaoUsuario, nota: a.nota, ignorada: a.ignorada });
@@ -359,6 +421,10 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       b.gravar('metas', { id, ...meta(d) });
     },
     'DELETE /api/metas/:id': (_, id) => b.executar('DELETE FROM metas WHERE id = ?', id),
+
+    'POST /api/fixas': (d) => b.gravar('fixas', { id: `x-${randomUUID()}`, ...fixa(d) }),
+    'PATCH /api/fixas/:id': (d, id) => b.gravar('fixas', { id, ...fixa(d, existe('fixas', id)) }),
+    'DELETE /api/fixas/:id': (_, id) => b.executar('DELETE FROM fixas WHERE id = ?', id),
 
     'POST /api/investimentos': (d) =>
       b.gravar('investimentos', { id: `i-${randomUUID()}`, origem: 'manual', ...posicao(d) }),

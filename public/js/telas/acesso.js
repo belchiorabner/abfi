@@ -2,8 +2,9 @@
 import { aparelho, atualizarSePreciso, chamar, demo } from '../armazem.js';
 import { $, html, por } from '../tela.js';
 import { abrir, avisar, campoSenha, dialogo } from './dialogo.js';
-import { carregar, dados, esquecer } from './estado.js';
+import { carregar, dados, esquecer, mostrarValores } from './estado.js';
 import { MARCA } from './pecas.js';
+import { NOME_DO_ROSTO } from './rosto.js';
 
 const app = $('#app'),
   FORA_DEMAIS = 5 * 60_000; // em segundo plano por mais que isto, o app se bloqueia
@@ -15,13 +16,13 @@ export async function comecar() {
   else await entrar();
 }
 async function entrar() {
-  const { dentro, temSenha } = await chamar('GET', '/api/sessao');
+  const { dentro, temSenha, rosto } = await chamar('GET', '/api/sessao');
   if (dentro) await carregar();
-  else telaDeSenha({ nova: !temSenha });
+  else telaDeSenha({ nova: !temSenha, rosto });
 }
 const moldura = (conteudo) =>
   por(app, html`<div id="acesso" class="campo"><div><p class="marca">${MARCA}</p>${conteudo}</div></div>`);
-function telaDeSenha({ nova, bloqueado }) {
+function telaDeSenha({ nova, rosto, bloqueado }) {
   const convite = nova
     ? 'Crie a senha que protege seus dados neste aparelho. Guarde-a: não há como recuperá-la.'
     : bloqueado
@@ -32,10 +33,11 @@ function telaDeSenha({ nova, bloqueado }) {
   moldura(
     html`<p class="suave">${convite}</p>
       <form>
+        ${rosto && html`<button type="button" class="botao cheio" data-acao="entrar-com-rosto">Entrar com ${NOME_DO_ROSTO}</button>`}
         ${campo('senha', 'senha', 'Senha')}
         ${nova && campo('senha2', 'repetida', 'Repita a senha')}
         <p class="erro" role="alert"></p>
-        <button class="botao cheio">${nova ? 'Criar senha' : 'Entrar'}</button>
+        <button class="botao ${!rosto && 'cheio'}">${nova ? 'Criar senha' : 'Entrar'}</button>
       </form>
       ${
         aparelho &&
@@ -45,13 +47,14 @@ function telaDeSenha({ nova, bloqueado }) {
         </p>`
       }`,
   );
-  $('#senha').focus();
+  // Com o Face ID ligado, o teclado aberto só atrapalharia.
+  if (!rosto) $('#senha').focus();
   $('form', app).addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const form = ev.target,
       d = Object.fromEntries(new FormData(form)),
       erro = $('.erro', form),
-      botao = $('button', form);
+      botao = $('button:not([type])', form);
     erro.textContent = '';
     if (nova && d.senha !== d.repetida) {
       erro.textContent = 'As duas senhas estão diferentes.';
@@ -60,14 +63,32 @@ function telaDeSenha({ nova, bloqueado }) {
     botao.disabled = true;
     try {
       await chamar('POST', nova ? '/api/primeiro-acesso' : '/api/entrar', { senha: d.senha });
-      await carregar();
-      retomar();
-      buscarNovidades();
+      await continuar();
     } catch (x) {
       erro.textContent = x.message;
       botao.disabled = false;
     }
   });
+}
+async function continuar() {
+  await carregar();
+  retomar();
+  buscarNovidades();
+}
+async function entrarComRosto() {
+  const erro = $('#acesso .erro'),
+    botao = $('[data-acao="entrar-com-rosto"]', app);
+  erro.textContent = '';
+  botao.disabled = true;
+  try {
+    await chamar('POST', '/api/entrar-com-rosto');
+    await continuar();
+  } catch (x) {
+    erro.textContent = x.message;
+    // Uma chave que não serve mais já foi apagada: insistir não adianta.
+    if (x.status === 409) botao.remove();
+    botao.disabled = false;
+  }
 }
 const noIphone =
     /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
@@ -107,7 +128,8 @@ async function bloquear() {
   dialogo.close();
   por(app, html`<p class="abrindo">Bloqueando…</p>`);
   await chamar('POST', '/api/sair');
-  telaDeSenha({ bloqueado: true });
+  const { rosto } = await chamar('GET', '/api/sessao');
+  telaDeSenha({ rosto, bloqueado: true });
 }
 function retomar() {
   if (emEspera) {
@@ -166,6 +188,7 @@ function apagarTudo() {
   const apagar = async (d) => {
     if (d.confirma.trim().toUpperCase() !== 'APAGAR') throw new Error('Digite APAGAR para confirmar.');
     await chamar('POST', '/api/apagar-tudo');
+    mostrarValores();
     location.reload();
   };
   abrir(dados ? 'Apagar tudo?' : 'Esqueceu a senha?', campos, apagar, { botao: 'Apagar tudo' });
@@ -175,4 +198,10 @@ async function sair() {
   location.reload();
 }
 
-export const acoes = { restaurar, 'apagar-tudo': apagarTudo, 'usar-navegador': entrar, sair };
+export const acoes = {
+  restaurar,
+  'apagar-tudo': apagarTudo,
+  'usar-navegador': entrar,
+  'entrar-com-rosto': entrarComRosto,
+  sair,
+};

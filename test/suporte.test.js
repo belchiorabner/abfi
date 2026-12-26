@@ -41,6 +41,7 @@ const com = (transacoes, mais = {}) =>
       conta('carteira', 'BANK', { origem: 'manual' }),
     ],
     faturas: [],
+    fixas: [],
     regras: [],
     categorias: [],
     conexoes: [],
@@ -252,6 +253,13 @@ test('perguntas: acha a resposta certa, o lançamento pelo valor e pelo nome', (
     ['gastei mais do que ganhei?', /Gastei mais/],
     ['mês no vermelho', /Gastei mais/],
     ['por que o saiu é diferente', /"Saiu"/],
+    ['ler extrato', /extrato de um banco/],
+    ['ler fatura', /fatura de um cartão/],
+    ['quanto vai sobrar no fim do mês', /sobrar/],
+    ['conta fixa que já paguei', /conta fixa/],
+    ['acima da média', /média/],
+    ['esconder valores', /escondo/],
+    ['face id', /Face ID/],
   ])
     assert.match(primeira(s) ?? '', r, s);
   assert.equal(procurar('o que é 3.214,50?', e).lancamentos[0].descricao, 'UBER TRIP');

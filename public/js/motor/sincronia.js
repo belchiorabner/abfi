@@ -387,7 +387,7 @@ export function quitarManuais(b, hoje) {
   );
   const ligar = (f, d, elo) => {
     usados.add(d.id);
-    const marcar = d.origem === 'pluggy' && d.categoriaAuto !== 'cartao-externo';
+    const marcar = d.origem !== 'manual' && d.categoriaAuto !== 'cartao-externo';
     b.executar(
       'UPDATE faturas SET pago = total, pagamentos = ? WHERE id = ?',
       JSON.stringify([

@@ -5,23 +5,23 @@ const MARCA = new TextEncoder().encode('razao-cofre-1'),
   BANCO = 'razao';
 const sorteio = (n) => crypto.getRandomValues(new Uint8Array(n));
 
-export async function derivar(senha, sal = sorteio(16), voltas = VOLTAS) {
+/** Os bytes da chave que a senha gera neste cofre. */
+export async function bitsDaSenha(senha, { sal, voltas }) {
   const base = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(senha.normalize('NFKC')),
     'PBKDF2',
     false,
-    ['deriveKey'],
+    ['deriveBits'],
   );
-  const chave = await crypto.subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: voltas },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-  return { chave, sal, voltas };
+  return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: voltas }, base, 256);
 }
+const chaveDe = (bits) => crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['encrypt', 'decrypt']);
+export const derivar = async (senha, sal = sorteio(16), voltas = VOLTAS) => ({
+  chave: await chaveDe(await bitsDaSenha(senha, { sal, voltas })),
+  sal,
+  voltas,
+});
 export async function fechar({ chave, sal, voltas }, bytes) {
   const iv = sorteio(12);
   return {
@@ -38,15 +38,16 @@ const decifrar = async (cofre, chave) =>
   );
 /** Abre de novo um cofre com a chave que já está na memória. */
 export const reabrir = (cofre, segredo) => decifrar(cofre, segredo.chave);
-/** Devolve a chave e os dados, ou null se a senha não abre este cofre. */
-export async function abrir(cofre, senha) {
-  const segredo = await derivar(senha, cofre.sal, cofre.voltas);
+/** Devolve a chave e os dados, ou null se estes bytes não abrem o cofre. */
+export async function abrirComBits(cofre, bits) {
+  const segredo = { chave: await chaveDe(bits), sal: cofre.sal, voltas: cofre.voltas };
   try {
     return { segredo, bytes: await decifrar(cofre, segredo.chave) };
   } catch {
     return null;
   }
 }
+export const abrir = async (cofre, senha) => abrirComBits(cofre, await bitsDaSenha(senha, cofre));
 
 /* ---------- arquivo de backup: o mesmo cofre, em texto ---------- */
 const paraTexto = (u) => {
@@ -115,4 +116,8 @@ async function loja(modo, f) {
 }
 export const lerCofre = () => loja('readonly', (s) => s.get('atual'));
 export const guardarCofre = (c) => loja('readwrite', (s) => s.put(c, 'atual'));
-export const apagarCofre = () => loja('readwrite', (s) => s.delete('atual'));
+/** Apaga o cofre e a chave do Face ID, que sem ele não abre nada. */
+export const apagarCofre = () => loja('readwrite', (s) => s.clear());
+export const lerRosto = () => loja('readonly', (s) => s.get('rosto'));
+export const guardarRosto = (r) => loja('readwrite', (s) => s.put(r, 'rosto'));
+export const apagarRosto = () => loja('readwrite', (s) => s.delete('rosto'));

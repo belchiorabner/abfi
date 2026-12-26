@@ -1,4 +1,4 @@
-// Planejamento: limites por categoria e metas.
+// Planejamento: contas fixas e previsão (em fixas.js), limites por categoria e metas.
 import { acompanharMeta, acompanharOrcamentos, soma } from '../nucleo.js';
 import { dataCurta, dinheiro, html, mesLongo, paraCampo, porcento } from '../tela.js';
 import {
@@ -14,10 +14,11 @@ import {
   valorOpcional,
 } from './dialogo.js';
 import { dados, hoje, ui } from './estado.js';
+import * as fixas from './fixas.js';
 import { barra, cabecalho, navMes, opcoesCategoria } from './pecas.js';
 
 export const tela = () => ({
-  corpo: html`${cabecalho('Planejamento', navMes())}${secaoLimites()}${secaoMetas()}`,
+  corpo: html`${cabecalho('Planejamento', navMes())}${fixas.secaoFixas()}${secaoLimites()}${secaoMetas()}`,
 });
 
 /* ---------- limites ---------- */
@@ -100,8 +101,9 @@ function editarMeta(m) {
   });
 }
 
-export const acoes = { 'novo-orcamento': () => editarLimite(), 'nova-meta': () => editarMeta() };
+export const acoes = { ...fixas.acoes, 'novo-orcamento': () => editarLimite(), 'nova-meta': () => editarMeta() };
 export const toques = {
+  ...fixas.toques,
   orcamento: (id) => editarLimite(id),
   meta: (id) => editarMeta(dados.metas.find((m) => m.id === id)),
 };

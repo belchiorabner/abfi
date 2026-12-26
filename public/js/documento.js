@@ -23,7 +23,7 @@ const VALOR =
 const temValor = (t) => t.search(VALOR) >= 0; // `search` não guarda posição, ao contrário de `test`
 // Linhas que somam ou resumem, e não são lançamentos.
 const RESUMO =
-  /^(r\$ )?(saldo|s a l d o|sdo|total|subtotal|sub total|vencimento|limite|valor (total|da fatura|minimo|do documento)|pagamento minimo|fatura (anterior|atual)|despesas do mes|valor antecipado|periodo|emissao|postagem|melhor dia|fechamento|previsao)\b/;
+  /^\d{1,4} (saldo|s a l d o)\b|^(r\$ )?(saldo|s a l d o|sdo|total|subtotal|sub total|vencimento|limite|valor (total|da fatura|minimo|do documento)|pagamento minimo|fatura (anterior|atual)|despesas do mes|valor antecipado|periodo|emissao|postagem|melhor dia|fechamento|previsao)\b/;
 const PAGAMENTO = /\b(pagamento|pagto|pgto)\b/;
 // O boleto no fim da fatura tem uma linha com data e valor: número do documento, espécie, aceite, processamento, nosso número.
 const BOLETO = /^\d{8,}\b.*\b\d{8,}$|\b(DM|DS|RC|DV|FAT|BDP|OUTROS?)\s+(N|S|N[ÃA]O|SIM)\s+\d{2}\/\d{2}\/\d{4}/i;
@@ -117,8 +117,10 @@ export function lerLinhas(linhas, { cartao, hoje }) {
     }
     return x;
   };
-  for (const linha of linhas) {
+  for (const inteira of linhas) {
     i++;
+    // No extrato da conta, um traço sozinho em uma coluna é número de documento em branco, e não sinal de menos.
+    const linha = cartao ? inteira : inteira.replace(/\t[-–](?=\t|$)/g, '');
     const datas = [...linha.matchAll(new RegExp(DATA, 'gi'))].filter((m) => {
       const antes = linha.slice(0, m.index);
       return (
@@ -260,7 +262,9 @@ function lerTabela(tabela, { hoje }) {
     iValor = acha(cab, /^valor \(?(em )?r\$/, /^(valor|amount|quantia|montante)\b(?!.*us\$)/),
     iDeb = acha(cab, /debito|saida/),
     iCred = acha(cab, /credito|entrada/),
-    iParc = acha(cab, /parcela/);
+    iParc = acha(cab, /parcela/),
+    iSaldo = acha(cab, /^saldo\b/),
+    iTipo = acha(cab, /^(tipo|natureza|operacao|d ?\/ ?c|c ?\/ ?d)\b/);
   const iDesc = cab
     .map((c, i) => [i, nome(c)])
     .filter(
@@ -283,9 +287,14 @@ function lerTabela(tabela, { hoje }) {
             .join(' ') || 'Sem descrição',
         p = iParc >= 0 && String(l[iParc] ?? '').match(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/);
       if (!data || !valor || RESUMO.test(normalizar(descricao))) return null;
-      return p && +p[2] > 1
-        ? { data, descricao, valor, marcado: true, outros: [], parcela: +p[1], parcelas: +p[2] }
-        : comParcela({ data, descricao, valor, marcado: true, outros: [] });
+      // Só o extrato da conta usa estes dois: o saldo depois do lançamento e a coluna que diz débito ou crédito.
+      const lido = { data, descricao, valor, marcado: true, outros: [] },
+        saldo = iSaldo >= 0 ? emCentavos(l[iSaldo]) : null,
+        tipo = iTipo >= 0 && normalizar(l[iTipo]).match(/^(d|debito|saida|c|credito|entrada)$/)?.[1][0];
+      if (saldo != null) lido.saldo = saldo;
+      if (tipo) lido.saiu = tipo === 'd' || tipo === 's';
+      else if (iValor < 0) lido.saiu = Boolean(deb);
+      return p && +p[2] > 1 ? { ...lido, parcela: +p[1], parcelas: +p[2] } : comParcela(lido);
     })
     .filter(Boolean);
 }

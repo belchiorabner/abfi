@@ -1,6 +1,6 @@
 // Peças que se repetem nas telas: a marca, números, medidores, linhas de lançamento e listas de opções.
 import { emOutraMoeda } from '../nucleo.js';
-import { comSinal, diaMes, dinheiro, html, inicial, juntar, mesLongo, plural } from '../tela.js';
+import { comSinal, diaMes, dinheiro, html, inicial, juntar, mesLongo, plural, valoresEscondidos } from '../tela.js';
 import { dados, hoje, ui } from './estado.js';
 
 /** O ábaco da marca, em uma cor só: dentro do app, vermelho quer dizer que algo pede atenção. */
@@ -16,7 +16,12 @@ export const MARCA = html`<svg class="simbolo" viewBox="92 98 328 308" aria-hidd
   </svg>AbFi`;
 
 /* ---------- cabeçalhos ---------- */
-export const cabecalho = (titulo, ...lado) => html`<header><h1>${titulo}</h1>${lado}</header>`;
+const OLHO = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
+/** O olho ao lado do título esconde os valores de todas as telas. */
+const botaoOlho = () =>
+  html`<button class="olho" data-acao="olho" aria-label="${valoresEscondidos() ? 'Mostrar valores' : 'Esconder valores'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${OLHO}${valoresEscondidos() && 'M4 20L20 4'}"/></svg></button>`;
+export const cabecalho = (titulo, ...lado) =>
+  html`<header><div class="titulo"><h1>${titulo}</h1>${botaoOlho()}</div>${lado}</header>`;
 export const navMes = () =>
   html`<div class="mes-nav">
     <button data-mes="-1" aria-label="Mês anterior">‹</button>

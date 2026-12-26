@@ -7,8 +7,9 @@ import { PluggyClient } from 'pluggy-sdk';
 import { criarApi } from '../public/js/motor/api.js';
 import { criarBanco, iniciar } from '../public/js/motor/banco.js';
 import { criarCliente } from '../public/js/motor/cliente.js';
-import { abrir, deArquivo, derivar, fechar, paraArquivo } from '../public/js/motor/cofre.js';
+import { abrir, abrirComBits, bitsDaSenha, deArquivo, derivar, fechar, paraArquivo } from '../public/js/motor/cofre.js';
 import { explicarErro } from '../public/js/motor/conversao.js';
+import { desembrulhar, doCofre, embrulhar } from '../public/js/motor/rosto.js';
 import { abrirMotor } from '../public/js/motor/sqlite.js';
 import { preparar } from '../public/js/nucleo.js';
 import { abrirBanco } from '../server/banco.js';
@@ -454,4 +455,24 @@ test('cofre: só a senha certa abre, adulteração é percebida e o backup volta
   assert.equal(b2.um('SELECT nome FROM contas').nome, 'Carteira');
   for (const ruim of ['', '{}', 'oi', '{"app":"abfi","versao":1,"voltas":1,"sal":"","iv":"","dados":""}'])
     assert.equal(deArquivo(ruim), null);
+});
+test('Face ID: o segredo do iPhone abre o mesmo cofre que a senha, e só ele', async () => {
+  const sorteio = (n) => crypto.getRandomValues(new Uint8Array(n)),
+    senha = 'senha de teste',
+    cofre = await fechar(await derivar(senha, undefined, 1000), new TextEncoder().encode('dados')),
+    bits = await bitsDaSenha(senha, cofre),
+    segredo = sorteio(32),
+    rosto = await embrulhar({ id: sorteio(32), sal: sorteio(32), segredo }, bits, cofre);
+  assert.ok(doCofre(rosto, cofre));
+  const r = await abrirComBits(cofre, await desembrulhar(rosto, segredo));
+  assert.equal(new TextDecoder().decode(r.bytes), 'dados');
+  // O que se grava com essa chave continua abrindo com a senha.
+  const depois = await fechar(r.segredo, new TextEncoder().encode('novo'));
+  assert.equal(new TextDecoder().decode((await abrir(depois, senha)).bytes), 'novo');
+  assert.ok(doCofre(rosto, depois));
+  assert.equal(await desembrulhar(rosto, sorteio(32)), null, 'outro segredo');
+  assert.equal(await desembrulhar({ ...rosto, sal: sorteio(32) }, segredo), null, 'registro adulterado');
+  assert.ok(!Buffer.from(rosto.dados).includes(Buffer.from(bits)), 'a chave não fica à vista');
+  // Senha trocada: o cofre é outro.
+  assert.ok(!doCofre(rosto, await fechar(await derivar(senha, undefined, 1000), sorteio(8))));
 });

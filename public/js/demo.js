@@ -1,5 +1,5 @@
 // Demonstração: dados fictícios gerados a partir de hoje. Nada aqui é real e nada é gravado.
-import { dataLocal, mesDe, nomesDaCompra, patrimonio, somarDias, somarMeses } from './nucleo.js';
+import { dataLocal, mesDe, nomesDaCompra, patrimonio, soma, somarDias, somarMeses } from './nucleo.js';
 
 const hoje = dataLocal(),
   mesAtual = mesDe(hoje);
@@ -123,6 +123,25 @@ const e = {
     },
     { id: 'm2', nome: 'Viagem a Portugal', alvo: 1800000, guardado: 520000, prazo: `${somarMeses(mesAtual, 7)}-01` },
   ],
+  // [nome, valor, dia, como aparece no extrato, no cartão]
+  fixas: [
+    ['Salário', 1460000, 5, 'Salário'],
+    ['Aluguel', -320000, 1, 'Aluguel'],
+    ['Condomínio', -78000, 1, 'Condomínio'],
+    ['Plano de saúde', -89000, 6, 'Plano de saúde'],
+    ['Luz', -20000, 9, 'Energia elétrica'],
+    ['Diarista', -36000, 28, ''],
+    ['Streaming de vídeo', -5590, 4, 'Streaming de vídeo', 1],
+  ].map(([nome, valor, dia, texto, noCartao = 0]) => ({
+    id: novoId(),
+    nome,
+    valor,
+    dia,
+    texto: texto || null,
+    noCartao,
+    criadaEm: `${somarMeses(mesAtual, -6)}-01`,
+    meses: {},
+  })),
   conexoes: [
     { id: 'x1', instituicao: 'Banco Aurora', consentimentoAte: somarDias(hoje, 290) },
     { id: 'x2', instituicao: 'Banco Vértice', consentimentoAte: somarDias(hoje, 290) },
@@ -308,10 +327,28 @@ const rotas = {
     );
   },
   'DELETE lancamentos': (id, d) => {
-    const t = e.transacoes.find((x) => x.id === id);
-    e.transacoes = e.transacoes.filter((x) =>
-      d?.proximas && t.serie ? !(x.serie === t.serie && x.data >= t.data) : x !== t,
-    );
+    const t = e.transacoes.find((x) => x.id === id),
+      saem = e.transacoes.filter((x) =>
+        t.serie && (d?.leitura || d?.proximas) ? x.serie === t.serie && (d.leitura || x.data >= t.data) : x === t,
+      );
+    if (d?.leitura) e.contas.find((c) => c.id === t.contaId).saldoInicial += soma(saem, (x) => x.valor);
+    e.transacoes = e.transacoes.filter((x) => !saem.includes(x));
+  },
+  'POST extratolido': (_, { contaId, nome, saldo, itens }) => {
+    if (!contaId) {
+      rotas['POST contas'](null, { nome, saldoInicial: 0 });
+      contaId = e.contas.at(-1).id;
+    }
+    const serie = novoId();
+    for (const { auto, categoriaId, ...i } of itens)
+      lancar(i.data, contaId, i.descricao, i.valor, auto, { origem: 'arquivo', categoriaUsuario: categoriaId, serie });
+    if (saldo)
+      e.contas.find((c) => c.id === contaId).saldoInicial =
+        saldo.valor -
+        soma(
+          e.transacoes.filter((t) => t.contaId === contaId && t.data <= saldo.data),
+          (t) => t.valor,
+        );
   },
   'POST contas': (_, d) =>
     e.contas.push({ id: novoId(), origem: 'manual', tipo: 'BANK', moeda: 'BRL', ativa: 1, ...d }),
@@ -362,6 +399,14 @@ const rotas = {
   'POST metas': (_, d) => e.metas.push({ id: novoId(), ...d }),
   'PATCH metas': (id, d) => mudar('metas', id, d),
   'DELETE metas': (id) => tirar('metas', id),
+  'POST fixas': (_, d) => e.fixas.push({ id: novoId(), criadaEm: hoje, meses: {}, ...d, noCartao: d.noCartao ? 1 : 0 }),
+  'PATCH fixas': (id, { mes, situacao, ...d }) => {
+    mudar('fixas', id, { ...d, noCartao: d.noCartao ? 1 : 0 });
+    const { meses } = e.fixas.find((f) => f.id === id);
+    if (situacao) meses[mes] = situacao;
+    else delete meses[mes];
+  },
+  'DELETE fixas': (id) => tirar('fixas', id),
   'POST investimentos': (_, d) => e.investimentos.push({ id: novoId(), origem: 'manual', moeda: 'BRL', ...posicao(d) }),
   'PATCH investimentos': (id, d) => mudar('investimentos', id, posicao(d)),
   'DELETE investimentos': (id) => tirar('investimentos', id),
