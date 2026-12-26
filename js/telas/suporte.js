@@ -2,7 +2,7 @@
 import { aparelho, chamar } from '../armazem.js';
 import { comparar, lerDocumento } from '../documento.js';
 import { composicaoDoMes, conferir, explicar, PERGUNTAS, procurar } from '../suporte.js';
-import { $, comSinal, dataCurta, dinheiro, html, inicial, juntar, mesLongo, plural, por } from '../tela.js';
+import { $, comSinal, dataCurta, dinheiro, html, inicial, juntar, mesLongo, naTela, plural, por } from '../tela.js';
 import { avisar, enviar } from './dialogo.js';
 import { carregar, dados, desenhar, hoje, ui } from './estado.js';
 import { TIPOS_DE_ARQUIVO } from './leitura.js';
@@ -29,10 +29,10 @@ const secaoDuvida = () =>
     <div id="respostas"></div>
     <p class="suave pequeno texto mt-16">As respostas são prontas e usam os seus lançamentos. Nada do que você escreve ou abre aqui sai ${aparelho ? 'do aparelho' : 'do seu navegador'}.</p>
   </section>`;
-function desenharRespostas() {
+const desenharRespostas = naTela(() => {
   const texto = ui.duvida.trim();
   por($('#respostas'), texto ? respostasPara(texto) : maisComuns());
-}
+});
 const maisComuns = () =>
   html`<ul class="perguntas">${(ui.todas ? PERGUNTAS : PERGUNTAS.slice(0, PRIMEIROS)).map((q) => resposta(q))}</ul>
     ${!ui.todas && html`<p class="mt-14"><button class="elo" data-acao="todas-as-perguntas">Ver as ${PERGUNTAS.length} perguntas</button></p>`}`;

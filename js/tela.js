@@ -25,14 +25,38 @@ export const por = (alvo, conteudo) => {
   alvo.innerHTML = parte(conteudo);
 };
 
+/* ---------- valores escondidos ---------- */
+// Só o que está desenhado na tela se esconde. Formulários, planilha e recados continuam com o valor de verdade.
+let escondidos = false,
+  desenhando = false;
+export const valoresEscondidos = () => escondidos;
+export const esconderValores = (sim) => {
+  escondidos = sim;
+};
+/** Embrulha uma função que desenha na tela: dentro dela, os valores saem escondidos, se você pediu. */
+export const naTela =
+  (f) =>
+  (...a) => {
+    const antes = desenhando;
+    desenhando = true;
+    try {
+      return f(...a);
+    } finally {
+      desenhando = antes;
+    }
+  };
+const talvez = (texto, algarismos) => (escondidos && desenhando ? texto.replace(algarismos, '••••') : texto);
+
 const real = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const curto = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
-export const dinheiro = (c, moeda = 'BRL') =>
+/** Sempre à vista: para limites e exemplos do próprio app, que não dizem nada sobre você. */
+export const dinheiroAVista = (c, moeda = 'BRL') =>
   (moeda === 'BRL' ? real : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: moeda }))
     .format((c || 0) / 100)
     .replace('-', '−');
+export const dinheiro = (c, moeda) => talvez(dinheiroAVista(c, moeda), /\d[\d.,]*/);
 export const comSinal = (c, moeda) => (c > 0 ? '+' : '') + dinheiro(c, moeda);
-export const dinheiroCurto = (c) => curto.format(c / 100).replace('-', '−');
+export const dinheiroCurto = (c) => talvez(curto.format(c / 100).replace('-', '−'), /\d.*/);
 export const paraCampo = (c) => (c == null ? '' : (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }));
 export const porcento = (f) => f.toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: f < 0.1 ? 1 : 0 });
 const meio = (d) => new Date(`${d.length === 7 ? `${d}-01` : d}T12:00:00`);

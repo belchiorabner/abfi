@@ -1,6 +1,7 @@
 // O que as telas compartilham: os dados do app, o dia de hoje e o que está escolhido em cada uma.
 import { chamar } from '../armazem.js';
 import { dataLocal, mesDe, preparar } from '../nucleo.js';
+import { esconderValores, valoresEscondidos } from '../tela.js';
 
 /** Os dados prontos para mostrar. Nulo antes da senha e com o app bloqueado. */
 export let dados = null;
@@ -30,4 +31,24 @@ export function acertarDia() {
   const antes = mesDe(hoje);
   hoje = dataLocal();
   if (ui.mes === antes) ui.mes = mesDe(hoje);
+}
+
+/* ---------- valores escondidos ---------- */
+// A escolha continua valendo quando o app abre de novo. Ela não diz nada sobre você, então fica fora do cofre.
+const LEMBRETE = 'abfi-valores';
+const lembrar = (f) => {
+  try {
+    return f(localStorage);
+  } catch {
+    return null; // navegação privada: a escolha vale só até fechar
+  }
+};
+esconderValores(lembrar((l) => l.getItem(LEMBRETE)) === 'escondidos');
+/** Ao apagar tudo, sai também esta lembrança. */
+export const mostrarValores = () => lembrar((l) => l.removeItem(LEMBRETE));
+export function alternarValores() {
+  esconderValores(!valoresEscondidos());
+  if (valoresEscondidos()) lembrar((l) => l.setItem(LEMBRETE, 'escondidos'));
+  else mostrarValores();
+  desenhar();
 }

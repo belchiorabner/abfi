@@ -1,4 +1,5 @@
 // Suporte: explica como cada lançamento conta, procura o que parece errado e responde dúvidas. Tudo calculado aqui, sem enviar nada.
+import { preverFimDoMes } from './fixas.js';
 import {
   conexoesRepetidas,
   diasEntre,
@@ -6,6 +7,7 @@ import {
   dizPagarCartao,
   lerValor,
   loja,
+  mediaPorCategoria,
   mesDe,
   normalizar,
   parcelaDe,
@@ -13,7 +15,7 @@ import {
   somarDias,
   soma,
 } from './nucleo.js';
-import { dataCurta, dinheiro, mesLongo } from './tela.js';
+import { dataCurta, dinheiro, dinheiroAVista, mesLongo } from './tela.js';
 
 const daConta = (l) => l.conta?.nome ?? 'conta removida',
   noBanco = (l) => l.conta?.tipo === 'BANK',
@@ -77,7 +79,10 @@ export function explicar(l, e, hoje) {
     detalhes.unshift(
       'O banco classificou como pagamento de fatura. Mas ele aumenta a fatura, em vez de diminuir: por isso o app conta como compra.',
     );
-  if (l.origem === 'arquivo') detalhes.push('Veio do arquivo da fatura que você leu em Cartões.');
+  if (l.origem === 'arquivo')
+    detalhes.push(
+      l.faturaId ? 'Veio do arquivo da fatura que você leu em Cartões.' : 'Veio do arquivo do extrato que você leu.',
+    );
   if (l.parcelas > 1) detalhes.unshift(`É a parcela ${l.parcela} de ${l.parcelas}. Cada parcela conta no mês dela.`);
   detalhes.push(
     l.categoriaUsuario
@@ -271,7 +276,7 @@ export function conferir(e, hoje) {
   add(
     'repetido',
     'Cobranças iguais',
-    `Mesmo lugar, mesmo valor, em dias próximos. Pode ser cobrança em dobro ou duas compras de verdade. Se for erro, conteste com o banco e, no lançamento, marque "Ignorar nas somas do mês". Valores abaixo de ${dinheiro(MINIMO)} não aparecem aqui.`,
+    `Mesmo lugar, mesmo valor, em dias próximos. Pode ser cobrança em dobro ou duas compras de verdade. Se for erro, conteste com o banco e, no lançamento, marque "Ignorar nas somas do mês". Valores abaixo de ${dinheiroAVista(MINIMO)} não aparecem aqui.`,
     repetidos(restantes.filter((x) => x.origem !== 'manual')),
   );
 
@@ -419,6 +424,55 @@ export const PERGUNTAS = [
     ],
   },
   {
+    p: 'Como leio o extrato de um banco que não conecta?',
+    termos:
+      'ler leitor leitura extrato conta corrente banco nao conecta conectado arquivo pdf csv ofx excel importar lancar saldo entrou saiu desfazer',
+    r: () => [
+      'Baixe o extrato no site ou no app do banco, em PDF, OFX, CSV ou Excel. No Extrato, toque em "Ler extrato", dê um nome à conta e escolha o arquivo. Prints não servem aqui, porque a imagem costuma perder o sinal que separa o que entrou do que saiu.',
+      'O app mostra cada lançamento com "Entrou" ou "Saiu" e uma categoria, e avisa quando o arquivo não deixa claro. Quando o extrato traz os saldos, ele confere se a soma fecha. Nada é gravado antes de você tocar em "Lançar na conta".',
+      'Com o saldo do extrato preenchido, o saldo da conta no app fica igual ao do banco naquele dia.',
+      'Pode ler um período que se repete: o que já está na conta vem desmarcado. Se leu o arquivo errado, abra um dos lançamentos no Extrato e toque em "Desfazer a leitura": saem todos os que vieram com ele.',
+      'O pagamento da fatura de um cartão conectado vem como "Pagamento de fatura", para não somar em dobro nas categorias. O de um cartão que não está no app vem como "Fatura de cartão não conectado".',
+      'Conta conectada não precisa disso. Se um banco lido por arquivo passar a conectar, exclua a conta criada à mão, no Resumo, para nada contar duas vezes.',
+    ],
+  },
+  {
+    p: 'Quanto deve sobrar no fim do mês?',
+    termos: 'previsao prever sobra sobrar sobrando final fim mes conta contas fixa fixas aluguel vencer falta pagar',
+    r: (e, hoje) => {
+      const p = e.fixas.length ? preverFimDoMes(e, hoje) : null;
+      return [
+        p
+          ? `Pela previsão, ${dinheiro(p.sobra)} em ${dataCurta(p.fim)}: ${dinheiro(p.saldo)} nas contas hoje, mais ${dinheiro(p.entradas)} que faltam entrar, menos ${dinheiro(p.saidas)} que faltam sair e ${dinheiro(p.faturas)} em faturas.`
+          : 'Para o app calcular, cadastre em Planejamento as suas contas fixas: o que você paga ou recebe todo mês. Ele sugere as que já se repetem no seu extrato.',
+        'A previsão usa o saldo de hoje, as contas fixas que ainda não aconteceram, os lançamentos com data futura e as faturas que vencem até o fim do mês. Uma fatura ainda aberta entra pelo que já foi comprado.',
+        'O gasto do dia a dia até lá não entra, porque ninguém sabe quanto vai ser. Conta fixa cobrada no cartão também não, porque já vem na fatura.',
+      ];
+    },
+  },
+  {
+    p: 'O app não achou o pagamento de uma conta fixa. O que faço?',
+    termos: 'conta fixa fixas paga paguei pagamento nao achei venceu aviso aluguel luz errado reconhecer salario',
+    r: () => [
+      'Em Planejamento, toque na conta e preencha "Como aparece no extrato" com uma parte do texto do banco, como o nome da empresa. A partir daí o app acha sozinho, também nos outros meses.',
+      'Se você pagou em dinheiro, ou por uma conta que não está no app, escolha "Já paguei" para aquele mês. Se ele achou o lançamento errado, escolha "Ainda não".',
+      'Sem o texto, o app procura pelo nome da conta, ou pelo mesmo valor até 5 dias antes ou depois do vencimento.',
+    ],
+  },
+  {
+    p: 'Como é calculada a média das categorias?',
+    termos: 'media medio acima abaixo comparar comparacao categoria categorias costume anterior meses gasto normal',
+    r: (e, hoje) => {
+      const m = mediaPorCategoria(e.lancamentos, mesDe(hoje), hoje);
+      return [
+        m
+          ? `Ela aparece no Resumo, embaixo de cada categoria. Hoje usa os ${m.meses} meses anteriores${m.ateDia ? `, sempre do dia 1 ao dia ${m.ateDia}, para comparar o mesmo pedaço de cada mês` : ''}.`
+          : 'Ela aparece no Resumo, embaixo de cada categoria, quando houver pelo menos dois meses completos de lançamentos.',
+        'São usados até 6 meses. Mês sem gasto na categoria conta como zero. Diferença menor que R$ 10,00, ou que 10%, aparece como "na média".',
+      ];
+    },
+  },
+  {
     p: 'Como adiciono investimentos de uma corretora que não conecta?',
     termos:
       'investimento investimentos corretora banco nao conecta conectada arquivo documento ler leitor pdf excel planilha b3 area investidor posicao carteira importar acoes cdb tesouro fundo fundos atualizar',
@@ -434,7 +488,7 @@ export const PERGUNTAS = [
     termos:
       'arquivo arquivos pdf fatura extrato documento privacidade seguro seguranca guardado guarda envia enviado internet senha',
     r: () => [
-      'Eles são lidos no próprio aparelho, inclusive os prints. O arquivo e a senha dele não são enviados nem guardados. Ficam no app só as compras e os investimentos que você marcou.',
+      'Eles são lidos no próprio aparelho, inclusive os prints. O arquivo e a senha dele não são enviados nem guardados. Ficam no app só os lançamentos, as compras e os investimentos que você marcou.',
     ],
   },
   {
@@ -499,7 +553,7 @@ export const PERGUNTAS = [
         'Os dados chegam cerca de uma vez por dia, e uma compra pode levar alguns dias para o banco informar.',
         d.length
           ? `A leitura mais antiga entre os seus bancos é de ${dataCurta(d[0].slice(0, 10))}. Em Conexões, "Buscar dados novos" traz o que já foi recebido.`
-          : 'Nenhum banco está conectado. Conecte em Conexões, ou use Novo lançamento.',
+          : 'Nenhum banco está conectado. Conecte em Conexões, leia o arquivo do banco em "Ler extrato" ou use Novo lançamento.',
         'Se faltar há mais de uma semana, compare com o extrato do banco nesta tela para achar o que ficou de fora.',
       ];
     },
@@ -557,6 +611,28 @@ export const PERGUNTAS = [
     termos: 'senha bloqueio bloqueou bloqueado bloquear pede pedir entrar seguranca minutos',
     r: () => [
       'No iPhone, o AbFi se bloqueia depois de 5 minutos em segundo plano, para ninguém ver seus dados se pegar o aparelho desbloqueado. O que você estava preenchendo volta depois da senha.',
+      'Para não digitar toda vez, ative o Face ID em Conexões, "Acesso ao app".',
+    ],
+  },
+  {
+    p: 'Dá para entrar com Face ID?',
+    termos:
+      'face id faceid touch digital rosto biometria reconhecimento passkey chave acesso senha entrar desligar ativar codigo',
+    r: () => [
+      'Na versão do iPhone, sim, com iOS 18 ou mais novo e o app Senhas ligado ao iCloud. Em Conexões, "Acesso ao app", toque em "Ativar Face ID" e confirme a sua senha. Nos iPhones com botão de início, é o Touch ID.',
+      'A senha não é guardada. O iPhone cria uma chave de acesso com o nome AbFi, e é ela que abre os seus dados neste aparelho. Os dados continuam criptografados.',
+      'Dois cuidados. Quem sabe o código do seu iPhone também consegue entrar, porque o iPhone aceita o código quando não reconhece o rosto. E a senha continua necessária para abrir um backup, então não a esqueça.',
+      'Trocar a senha ou restaurar um backup desliga o Face ID. Basta ativar de novo.',
+    ],
+  },
+  {
+    p: 'Como escondo os valores para usar o app perto de outras pessoas?',
+    termos:
+      'esconder escondo ocultar oculto valores valor saldo olho publico privacidade pontinhos mostrar tela bolinhas',
+    r: () => [
+      'Toque no olho ao lado do título, em qualquer tela. Os valores viram pontos, e a escolha continua valendo quando você abre o app de novo. Toque outra vez para mostrar.',
+      'Nomes, datas e porcentagens continuam aparecendo, e os gráficos mantêm o desenho, sem os números. Ao abrir um lançamento, o valor dele aparece, porque você pode querer corrigir.',
+      'Isso só muda o que aparece na tela. Quem protege os dados é a senha.',
     ],
   },
   {

@@ -1,4 +1,4 @@
-import { dataCurta, dinheiro, dinheiroCurto, html, inicial, mesCurto, mesLongo, por } from './tela.js';
+import { dataCurta, dinheiro, dinheiroCurto, html, inicial, mesCurto, mesLongo, naTela, por } from './tela.js';
 
 const passoRedondo = (v) => {
   const p = 10 ** Math.floor(Math.log10(v));
@@ -19,7 +19,8 @@ function escala(min, max, n = 3) {
   return { de, ate: marcas.at(-1), marcas };
 }
 /** Desenha na largura real e redesenha quando ela muda. */
-function montar(alvo, desenhar) {
+function montar(alvo, f) {
+  const desenhar = naTela(f);
   let largura = 0;
   const observador = new ResizeObserver(() => {
     const w = Math.round(alvo.clientWidth);
@@ -38,7 +39,7 @@ function leitura(alvo, posicoes, texto, marcar) {
   const mostrar = (i) => {
     atual = i;
     marcar(i);
-    por(dica, texto(i));
+    naTela(() => por(dica, texto(i)))();
     dica.hidden = false;
     const l = dica.offsetWidth;
     dica.style.left = `${Math.max(0, Math.min(alvo.clientWidth - l, posicoes[i] - l / 2))}px`;

@@ -5,14 +5,14 @@ import * as acesso from './telas/acesso.js';
 import * as cartoes from './telas/cartoes.js';
 import * as conexoes from './telas/conexoes.js';
 import { dialogo } from './telas/dialogo.js';
-import { acertarDia, aoMudar, dados, desenhar, POR_VEZ, ui } from './telas/estado.js';
+import { acertarDia, alternarValores, aoMudar, dados, desenhar, POR_VEZ, ui } from './telas/estado.js';
 import * as extrato from './telas/extrato.js';
 import * as investimentos from './telas/investimentos.js';
 import { MARCA } from './telas/pecas.js';
 import * as planejamento from './telas/planejamento.js';
 import * as resumo from './telas/resumo.js';
 import * as suporte from './telas/suporte.js';
-import { $, html, por } from './tela.js';
+import { $, html, naTela, por } from './tela.js';
 
 const app = $('#app');
 const TELAS = { resumo, extrato, cartoes, planejamento, investimentos, suporte, conexoes };
@@ -35,7 +35,7 @@ function lerRota() {
 }
 const itemDoMenu = ([id, nome, desenho], i) =>
   html`<a href="#${id}" class="${i === MENU.length - 1 && 'rodape'}" ${id === rota && html`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${desenho}"/></svg>${nome}</a>`;
-aoMudar(() => {
+const montarTela = naTela(() => {
   acertarDia();
   const { corpo, depois } = TELAS[rota].tela(),
     rascunhos = acesso.tomarRascunhos();
@@ -52,6 +52,7 @@ aoMudar(() => {
   for (const f of rascunhos) $(`form[data-envio="${f.dataset.envio}"]`, app)?.replaceWith(f);
   depois?.();
 });
+aoMudar(montarTela);
 addEventListener('hashchange', () => {
   if (!dados) return;
   lerRota();
@@ -63,7 +64,7 @@ addEventListener('hashchange', () => {
 
 /* ---------- toques, formulários e campos ---------- */
 const reunir = (parte) => Object.assign({}, ...[acesso, ...Object.values(TELAS)].map((t) => t[parte]));
-const acoes = reunir('acoes'), // data-acao="nome"
+const acoes = { ...reunir('acoes'), olho: mudarValores }, // data-acao="nome"
   envios = reunir('envios'), // <form data-envio="nome">
   toques = { ...reunir('toques'), mes: mudarMes }; // data-nome="valor", como data-conta="id"
 
@@ -73,6 +74,10 @@ function mudarMes(passo) {
   ui.limite = POR_VEZ;
   desenhar();
   $(`[data-mes="${passo}"]`)?.focus({ preventScroll: true });
+}
+function mudarValores() {
+  alternarValores();
+  $('.olho').focus({ preventScroll: true });
 }
 app.addEventListener('click', (ev) => {
   const botao = ev.target.closest('button');

@@ -23,6 +23,7 @@ import {
   html,
   inicial,
   juntar,
+  naTela,
   nomeDoMes,
   paraCampo,
   plural,
@@ -44,6 +45,7 @@ import {
   SEM_VOLTA,
 } from './dialogo.js';
 import { dados, desenhar, hoje, POR_VEZ, semFiltro, ui } from './estado.js';
+import { pedirExtrato } from './leitura-extrato.js';
 import {
   cabecalho,
   linhaLancamento,
@@ -78,7 +80,14 @@ export function tela() {
     (c) => !(c.origem === 'manual' && c.tipo === 'CREDIT') || dados.transacoes.some((t) => t.contaId === c.id),
   );
   return {
-    corpo: html`${cabecalho('Extrato', navMes(), html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
+    corpo: html`${cabecalho(
+      'Extrato',
+      navMes(),
+      html`<div class="dois">
+        <button class="botao" data-acao="ler-extrato">Ler extrato</button>
+        <button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>
+      </div>`,
+    )}
       <section class="faixa"><div class="filtros">
         <label>Buscar<input id="f-busca" type="search" value="${f.busca}" placeholder="Descrição, nota ou valor"></label>
         <label>Período<select id="f-periodo">${opcoes(PERIODOS, f.periodo)}</select></label>
@@ -138,7 +147,7 @@ function somaCompras(lista) {
 }
 
 /* ---------- lista ---------- */
-function desenharLista() {
+const desenharLista = naTela(() => {
   const lista = filtrados();
   por(
     $('#extrato'),
@@ -146,7 +155,7 @@ function desenharLista() {
       ? comLancamentos(lista)
       : html`<div class="vazio">Nada encontrado com esses filtros.<br><button class="botao" data-acao="limpar-filtros">Limpar filtros</button></div>`,
   );
-}
+});
 function comLancamentos(lista) {
   const compras = somaCompras(lista),
     faltam = lista.length - ui.limite,
@@ -249,7 +258,8 @@ function editarLancamento(id) {
     manual = l.origem === 'manual',
     lido = l.origem === 'arquivo',
     temProximos = manual && l.serie && dados.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
-  const original = l.descricaoUsuario && `${lido ? 'na fatura' : 'no banco'}: ${l.descricao}`;
+  const original = l.descricaoUsuario && `${l.faturaId ? 'na fatura' : 'no banco'}: ${l.descricao}`,
+    leitura = lido && l.serie ? dados.transacoes.filter((t) => t.serie === l.serie).length : 0;
   const campos = html`${
     manual
       ? html`${campoDirecao(l.valor < 0 ? '-1' : '1')}
@@ -292,27 +302,41 @@ function editarLancamento(id) {
         enviar('DELETE', `lancamentos/${id}`, { proximas: false }, 'Lançamento excluído'),
       ),
   });
-  if (temProximos) oferecerExcluirSerie(id);
+  if (temProximos)
+    oferecerExcluir('Excluir este e os próximos', () =>
+      confirmar(
+        'Excluir a série?',
+        'Este lançamento e todos os seguintes da mesma série serão excluídos.',
+        'Excluir',
+        () => enviar('DELETE', `lancamentos/${id}`, { proximas: true }, 'Série excluída'),
+      ),
+    );
+  if (leitura > 1)
+    oferecerExcluir(`Desfazer a leitura (${leitura})`, () =>
+      confirmar(
+        'Desfazer a leitura deste extrato?',
+        `Saem os ${leitura} lançamentos que vieram junto com este, do mesmo arquivo. O saldo de hoje da conta continua o mesmo.`,
+        'Desfazer',
+        () => enviar('DELETE', `lancamentos/${id}`, { leitura: true }, 'Leitura desfeita'),
+      ),
+    );
 }
-function oferecerExcluirSerie(id) {
+/** Mais um botão vermelho no diálogo aberto, para o que alcança outros lançamentos. */
+function oferecerExcluir(rotulo, perguntar) {
   const botao = document.createElement('button');
   botao.type = 'button';
   botao.className = 'botao perigo';
-  botao.textContent = 'Excluir este e os próximos';
+  botao.textContent = rotulo;
   botao.addEventListener('click', () => {
     dialogo.close();
-    confirmar(
-      'Excluir a série?',
-      'Este lançamento e todos os seguintes da mesma série serão excluídos.',
-      'Excluir',
-      () => enviar('DELETE', `lancamentos/${id}`, { proximas: true }, 'Série excluída'),
-    );
+    perguntar();
   });
   $('.acoes', dialogo).append(botao);
 }
 
 export const acoes = {
   'novo-lancamento': novoLancamento,
+  'ler-extrato': pedirExtrato,
   'mostrar-mais'() {
     ui.limite += POR_VEZ;
     desenharLista();

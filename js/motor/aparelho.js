@@ -4,16 +4,22 @@ import { criarBanco, iniciar } from './banco.js';
 import { criarCliente } from './cliente.js';
 import {
   abrir,
+  abrirComBits,
   apagarCofre,
+  apagarRosto,
+  bitsDaSenha,
   deArquivo,
   derivar,
   fechar,
   guardarCofre,
+  guardarRosto,
   lerCofre,
+  lerRosto,
   paraArquivo,
   reabrir,
 } from './cofre.js';
 import { hojeEmBrasilia } from './conversao.js';
+import { criarRosto, desembrulhar, doCofre, embrulhar, esquecerNoIphone, pedirRosto, podeRosto } from './rosto.js';
 import { abrirMotor } from './sqlite.js';
 
 const HORA = 3600_000;
@@ -99,10 +105,38 @@ const proteger = () => {
   navigator.storage?.persist?.().catch(() => {});
 };
 
+/* ---------- Face ID ---------- */
+let rosto = null, // o que está guardado, já na memória: o toque em Entrar precisa ir direto ao iPhone
+  ativando = null; // { bits, novo } entre conferir a senha e reconhecer o rosto
+async function lerRostoGuardado(cofre) {
+  rosto = cofre ? ((await lerRosto()) ?? null) : null;
+  if (rosto && !doCofre(rosto, cofre)) await desligarRosto();
+  return Boolean(rosto);
+}
+async function desligarRosto() {
+  const velho = rosto;
+  rosto = null;
+  await apagarRosto();
+  if (velho) esquecerNoIphone(velho.id);
+}
+/** Cancelar, demorar e não ser reconhecido chegam todos como o mesmo erro. */
+const doIphone = (pedido) =>
+  pedido.catch((e) => {
+    if (e.name !== 'NotAllowedError') console.error(e);
+    return recusar('O aparelho não confirmou que é você. Tente de novo ou use a senha.');
+  });
+let podeAtivar = false;
+podeRosto().then((pode) => {
+  podeAtivar = pode;
+});
+
 const ultimaFoto = () => JSON.stringify(aberto.b.um('SELECT * FROM historico ORDER BY data DESC LIMIT 1'));
 
 const rotas = {
-  'GET /api/sessao': async () => ({ temSenha: Boolean(aberto || (await lerCofre())), dentro: Boolean(aberto) }),
+  async 'GET /api/sessao'() {
+    const cofre = await lerCofre();
+    return { temSenha: Boolean(aberto || cofre), dentro: Boolean(aberto), rosto: await lerRostoGuardado(cofre) };
+  },
   async 'POST /api/primeiro-acesso'({ senha }) {
     conferirSenha(senha);
     await garantirVez();
@@ -122,8 +156,49 @@ const rotas = {
     aberto = await montar((r ?? recusar('Senha incorreta.', 401)).segredo, r.bytes);
     proteger();
   },
+  async 'POST /api/entrar-com-rosto'() {
+    const quem = rosto ?? recusar('Entre com a senha.', 409),
+      segredo = await doIphone(pedirRosto(quem));
+    await garantirVez();
+    const cofre = await lerCofre(),
+      bits = segredo && cofre && (await desembrulhar(quem, segredo)),
+      r = bits && (await abrirComBits(cofre, bits));
+    if (!r) {
+      await desligarRosto();
+      recusar('Esta chave de acesso não abre mais o app. Entre com a senha e ative de novo em Conexões.', 409);
+    }
+    aberto = await montar(r.segredo, r.bytes);
+    proteger();
+  },
+  /** Primeiro passo para ativar: a senha gera de novo a chave do cofre, que o app aberto não deixa copiar. */
+  async 'POST /api/rosto'({ senha }) {
+    await fila;
+    const cofre = await lerCofre(),
+      bits = await bitsDaSenha(String(senha ?? ''), cofre);
+    if (!(await abrirComBits(cofre, bits))) recusar('Senha incorreta.', 401);
+    ativando = { bits, novo: null };
+  },
+  /** Segundo passo, direto do toque. Devolve `falta` quando o iPhone precisa de mais um pedido. */
+  async 'PUT /api/rosto'() {
+    const quem = ativando ?? recusar('Comece de novo, pela senha.', 409);
+    if (quem.novo) quem.novo.segredo = await doIphone(pedirRosto(quem.novo));
+    else
+      quem.novo =
+        (await doIphone(criarRosto())) ??
+        recusar('Este aparelho não oferece o que o app precisa. É preciso o iOS 18 ou mais novo.');
+    if (!quem.novo.segredo) return { falta: true };
+    await fila;
+    const cofre = await lerCofre();
+    if (ativando !== quem || !(await abrirComBits(cofre, quem.bits))) recusar('Comece de novo, pela senha.', 409);
+    const novo = await embrulhar(quem.novo, quem.bits, cofre);
+    await guardarRosto(novo);
+    rosto = novo;
+    ativando = null;
+  },
+  'DELETE /api/rosto': desligarRosto,
   /** Solta a chave e fecha o banco aberto na memória. */
   'POST /api/sair': async () => {
+    ativando = null;
     await fila;
     const quem = aberto;
     aberto = null;
@@ -143,6 +218,9 @@ const rotas = {
       quem.segredo = antigo;
       throw e;
     }
+    // A chave do cofre mudou, e a que o Face ID abre não serve mais. Se não der para apagar agora, sai na próxima entrada.
+    ativando = null;
+    await desligarRosto().catch(console.error);
   },
   'POST /api/backup-feito': async () => {
     aberto.b.ajustar('backupEm', new Date().toISOString());
@@ -175,12 +253,15 @@ const rotas = {
       throw e;
     }
     aposentar(antes);
+    ativando = null;
+    await desligarRosto().catch(console.error);
     proteger();
   },
   async 'POST /api/apagar-tudo'() {
     await garantirVez();
     await fila;
     aberto = null;
+    if (rosto) esquecerNoIphone(rosto.id);
     await apagarCofre();
   },
 };
@@ -188,6 +269,7 @@ const SEM_SENHA = new Set([
   'GET /api/sessao',
   'POST /api/primeiro-acesso',
   'POST /api/entrar',
+  'POST /api/entrar-com-rosto',
   'POST /api/restaurar',
   'POST /api/apagar-tudo',
 ]);
@@ -204,7 +286,8 @@ export async function chamar(metodo, caminho, corpo = {}) {
     // Sem espaço para a foto do dia, o app ainda precisa abrir e mostrar os dados.
     if (antes === null) await salvar(true);
     else if (antes !== ultimaFoto()) await salvar().catch(() => {});
-    return metodo === 'GET' ? { ...r, backupEm: aberto.b.ajuste('backupEm') } : r;
+    if (metodo !== 'GET') return r;
+    return { ...r, backupEm: aberto.b.ajuste('backupEm'), rosto: rosto ? 'ativo' : podeAtivar && 'disponivel' };
   } catch (e) {
     if (e instanceof ErroHttp) throw e;
     console.error(e);

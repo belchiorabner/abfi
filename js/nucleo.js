@@ -7,6 +7,7 @@ const doisDigitos = (n) => String(n).padStart(2, '0');
 export const dataLocal = (d = new Date()) =>
   `${d.getFullYear()}-${doisDigitos(d.getMonth() + 1)}-${doisDigitos(d.getDate())}`;
 export const mesDe = (data) => data.slice(0, 7);
+export const fimDoMes = (mes) => somarDias(`${somarMeses(mes, 1)}-01`, -1);
 export function somarMeses(mes, n) {
   const [a, m] = mes.split('-').map(Number);
   const total = a * 12 + (m - 1) + n;
@@ -266,6 +267,28 @@ export function despesasPorCategoria(lancamentos, mes, hoje) {
   }
   return [...mapa.values()].filter((x) => x.total !== 0).sort((a, b) => b.total - a.total);
 }
+/**
+ * Quanto você costuma gastar em cada categoria: a média dos meses anteriores, até 6. No mês atual, eles contam só até o
+ * dia de hoje, para comparar o mesmo pedaço do mês. O primeiro mês com dados fica de fora, porque pode estar pela metade.
+ */
+export function mediaPorCategoria(lancamentos, mes, hoje) {
+  const atual = mesDe(hoje),
+    primeiro = lancamentos.reduce((d, l) => (l.data < d ? l.data : d), hoje),
+    meses = [1, 2, 3, 4, 5, 6].map((n) => somarMeses(mes, -n)).filter((m) => primeiro < `${m}-01`);
+  if (mes > atual || meses.length < 2) return null;
+  const ateDia = mes === atual && hoje !== fimDoMes(mes) ? hoje.slice(8) : '31',
+    totais = new Map();
+  for (const l of lancamentos) {
+    if (!l.contabiliza || l.natureza !== 'despesa' || l.data.slice(8) > ateDia || !meses.includes(mesDe(l.data)))
+      continue;
+    totais.set(l.categoria.id, (totais.get(l.categoria.id) ?? 0) - l.valor);
+  }
+  return {
+    meses: meses.length,
+    ateDia: ateDia === '31' ? null : Number(ateDia),
+    de: (categoriaId) => Math.round((totais.get(categoriaId) ?? 0) / meses.length),
+  };
+}
 
 /* ---------- patrimônio ---------- */
 export const TIPOS_DE_BEM = { IMOVEL: 'Imóvel', VEICULO: 'Veículo', OUTRO: 'Outro' };
@@ -390,6 +413,11 @@ export function resumoDoCartao(conta, estado, hoje) {
     parcelamentos: parcelamentos(compras, hoje),
   };
 }
+/** As faturas que ainda pedem pagamento. No cartão conectado, é uma só: a que vai vencer ou a última que venceu. */
+export const faturasAPagar = (r) =>
+  r.manual ? r.faturas.filter((f) => !f.quitada) : r.proxima && !r.paga ? [r.proxima] : r.vencidas;
+/** A fatura em aberto vence um mês depois da última que fechou. */
+export const vencimentoEmAberto = (r) => somarMesesData(r.faturas[0].vencimento, 1);
 /** Todas as faturas juntas, dos cartões conectados e dos cadastrados à mão: por cartão e por mês de vencimento. */
 export function resumoDasFaturas(estado, hoje) {
   const meses = new Map(),
@@ -402,10 +430,9 @@ export function resumoDasFaturas(estado, hoje) {
     .filter((c) => c.ativa && c.tipo === 'CREDIT' && c.moeda === 'BRL')
     .map((conta) => {
       const r = resumoDoCartao(conta, estado, hoje),
-        aPagar = r.manual ? r.faturas.filter((f) => !f.quitada) : r.proxima && !r.paga ? [r.proxima] : r.vencidas;
+        aPagar = faturasAPagar(r);
       for (const f of r.faturas) somarNoMes(f.vencimento, conta, f.total, false);
-      // A fatura em aberto vence um mês depois da última que fechou.
-      if (r.emAberto) somarNoMes(somarMesesData(r.faturas[0].vencimento, 1), conta, r.emAberto, true);
+      if (r.emAberto) somarNoMes(vencimentoEmAberto(r), conta, r.emAberto, true);
       const fechado = soma(aPagar, (f) => f.falta);
       return {
         conta,

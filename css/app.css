@@ -195,8 +195,30 @@ header {
   padding: 24px clamp(16px, 3vw, 40px);
   min-height: 92px;
 }
-header h1 {
+header .titulo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-right: auto;
+}
+.olho {
+  width: 44px;
+  height: 44px;
+  margin: -8px 0;
+  display: grid;
+  place-items: center;
+  color: var(--suave);
+}
+.olho:hover {
+  color: var(--tinta);
+}
+.olho svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
 }
 .faixa {
   padding: 32px clamp(16px, 3vw, 40px);
@@ -576,6 +598,13 @@ button.item:hover {
 }
 .rank .medidor {
   background: none;
+}
+/* Link no meio de uma frase: a área do toque cresce sem afastar as linhas. */
+.na-frase {
+  padding-block: 12px;
+}
+.rank .perto-da-media {
+  margin-top: 4px;
 }
 .metas {
   display: grid;
@@ -1156,6 +1185,12 @@ dd.extra .elo {
   grid-column: 2 / -1;
   min-height: 40px;
   padding-block: 6px;
+}
+.lida.com-sentido select[id^='c-'] {
+  grid-column: 2;
+}
+.lida.com-sentido select[id^='s-'] {
+  grid-column: 3;
 }
 .lida:has(> input[type='checkbox']:not(:checked)) :is(.nome, .quanto, select) {
   color: var(--suave);
