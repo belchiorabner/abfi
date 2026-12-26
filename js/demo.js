@@ -80,11 +80,18 @@ const rotas = {
   'DELETE lancamentos': (id, d) => { const t = e.transacoes.find((x) => x.id === id); e.transacoes = e.transacoes.filter((x) => (d?.proximas && t.serie ? !(x.serie === t.serie && x.data >= t.data) : x !== t)); },
   'POST contas': (_, d) => e.contas.push({ id: novoId(), origem: 'manual', tipo: 'BANK', moeda: 'BRL', ativa: 1, ...d }), 'PATCH contas': (id, d) => mudar('contas', id, d),
   'DELETE contas': (id) => { tirar('contas', id); e.transacoes = e.transacoes.filter((t) => t.contaId !== id); },
-  'POST cartoes': (_, { nome, ...d }) => { const id = novoId(); e.contas.push({ id, nome, tipo: 'CREDIT', origem: 'manual', moeda: 'BRL', ativa: 1, saldo: 0 }); rotas['POST faturas'](null, { contaId: id, ...d }); }, 'PATCH cartoes': (id, d) => mudar('contas', id, d), 'DELETE cartoes': (id) => { tirar('contas', id); e.faturas = e.faturas.filter((f) => f.contaId !== id); },
-  'POST faturas': (_, { paga, ...d }) => e.faturas.push({ id: novoId(), fechamento: null, minimo: null, ...d, pago: paga ? d.total : 0 }), 'PATCH faturas': (id, { paga, ...d }) => mudar('faturas', id, { ...d, pago: paga ? d.total : 0 }), 'DELETE faturas': (id) => tirar('faturas', id),
+  'POST cartoes': (_, { nome, ...d }) => { const id = novoId(); e.contas.push({ id, nome, tipo: 'CREDIT', origem: 'manual', moeda: 'BRL', ativa: 1, saldo: 0 }); rotas['POST faturas'](null, { contaId: id, ...d }); }, 'PATCH cartoes': (id, d) => mudar('contas', id, d), 'DELETE cartoes': (id) => { tirar('contas', id); e.faturas = e.faturas.filter((f) => f.contaId !== id); e.transacoes = e.transacoes.filter((t) => t.contaId !== id); },
+  'POST faturalida': (_, { itens, nome, contaId, paga, ...d }) => {
+    if (!contaId) { contaId = novoId(); e.contas.push({ id: contaId, nome, tipo: 'CREDIT', origem: 'manual', moeda: 'BRL', ativa: 1, saldo: 0 }); }
+    let f = e.faturas.find((x) => x.contaId === contaId && mesDe(x.vencimento) === mesDe(d.vencimento)); if (!f) e.faturas.push(f = { id: novoId(), contaId, fechamento: null, minimo: null });
+    Object.assign(f, d, { pago: paga ? d.total : 0 }); e.transacoes = e.transacoes.filter((t) => t.faturaId !== f.id);
+    for (const { auto, categoriaId, ...i } of itens) lancar(i.data, contaId, i.descricao, i.valor, auto, { ...i, origem: 'arquivo', faturaId: f.id, categoriaUsuario: categoriaId });
+  },
+  'POST faturas': (_, { paga, ...d }) => e.faturas.push({ id: novoId(), fechamento: null, minimo: null, ...d, pago: paga ? d.total : 0 }), 'PATCH faturas': (id, { paga, ...d }) => mudar('faturas', id, { ...d, pago: paga ? d.total : 0 }), 'DELETE faturas': (id) => { tirar('faturas', id); e.transacoes = e.transacoes.filter((t) => t.faturaId !== id); },
   'PUT orcamentos': (id, { limite }) => { e.orcamentos = e.orcamentos.filter((o) => o.categoriaId !== id); if (limite) e.orcamentos.push({ categoriaId: id, limite }); },
   'POST metas': (_, d) => e.metas.push({ id: novoId(), ...d }), 'PATCH metas': (id, d) => mudar('metas', id, d), 'DELETE metas': (id) => tirar('metas', id),
   'POST investimentos': (_, d) => e.investimentos.push({ id: novoId(), origem: 'manual', moeda: 'BRL', ...posicao(d) }), 'PATCH investimentos': (id, d) => mudar('investimentos', id, posicao(d)), 'DELETE investimentos': (id) => tirar('investimentos', id),
+  'POST posicoes': (_, d) => { for (const { id, ...i } of d.itens) rotas[id ? 'PATCH investimentos' : 'POST investimentos'](id, i); for (const id of d.excluir) tirar('investimentos', id); },
   'POST bens': (_, d) => e.bens.push({ id: novoId(), ...d, avaliadoEm: hoje }), 'PATCH bens': (id, d) => mudar('bens', id, { ...d, avaliadoEm: hoje }), 'DELETE bens': (id) => tirar('bens', id),
   'POST regras': (_, d) => { e.regras = e.regras.filter((r) => r.texto.toLowerCase() !== d.texto.toLowerCase()); e.regras.push({ id: novoId(), ...d }); }, 'DELETE regras': (id) => tirar('regras', id),
   'POST categorias': (_, d) => e.categorias.push({ id: novoId(), ...d }),

@@ -53,3 +53,26 @@ export function categoriaDaPluggy(id) {
   const s = String(id);
   return PLUGGY[s] ?? PLUGGY[s.slice(0, 4) + '0000'] ?? PLUGGY[s.slice(0, 2) + '000000'] ?? 'outros';
 }
+
+// Palpite pelo nome da loja, para o que é lido de uma fatura. A ordem importa: o mais específico vem antes.
+const PELO_NOME = [
+  ['tarifas', /\b(anuidade|iof|juros|multa|encargos?|tarifas?|mora)\b/],
+  ['alimentacao', /\b(ifood|ifd|uber ?eats|rappi|aiqfome|ze delivery|restaurante?|rest|churrasc\w*|lanch\w*|pizz\w*|(ham)?burg\w*|mc ?donald\w*|arcos dourados|subway|outback|starbucks|cafe\w*|padaria|panific\w*|confeitaria|doceria|sorvet\w*|acai|sushi|temak\w*|bar|boteco|bistro|cantina|delivery)\b/],
+  ['transporte', /^99\b|\b(uber|99 ?(app|pop|taxis?|tecnologia)|cabify|(auto )?posto|combust\w*|ipiranga|shell|estaciona\w*|parking|estapar|sem parar|veloe|conectcar|pedagio|metro|metrorio|cptm|bilhete unico|sptrans|riocard)\b/],
+  ['compras', /\b(mercado ?livre|meli|amazon(?! ?prime)|amzn|shopee|shein|aliexpress|magalu|magazine ?luiza|americanas|casas bahia|renner|riachuelo|c ?& ?a|zara|centauro|decathlon|netshoes|leroy merlin|tok ?stok|kabum|fast ?shop|livraria|papelaria|petz|cobasi|pet ?shop|boticario|sephora|nike|adidas)\b/],
+  ['mercado', /\b(super ?mercados?|hiper ?mercados?|mini ?mercados?|mercado(?! ?pago)|mercearia|carrefour|pao de acucar|assai|atacad\w*|sams club|st marche|zaffari|hortifruti|sacolao|quitanda|acougue|emporio|oxxo)\b/],
+  ['saude', /\b(farmacias?|drogarias?|drogasil|droga ?raia|raia|pague menos|panvel|laborat\w*|clinica\w*|hospital|medic[oa]s?|odonto\w*|dentista|fisio\w*|psico\w*|academia|smart ?fit|wellhub|gympass|total ?pass|unimed|plano de saude)\b/],
+  ['digital', /\b(netflix|spotify|prime video|amazon ?prime|disney|hbo|globoplay|deezer|youtube|google|apple|itunes|icloud|microsoft|xbox|playstation|steam|openai|chatgpt|claude|canva|adobe|dropbox|kindle|audible|streaming)\b/],
+  ['educacao', /\b(escola|colegio|faculdade|universidade|cursos?|udemy|alura|coursera|hotmart)\b/],
+  ['viagem', /\b(latam|gol|azul(?! seguros)|booking|airbnb|hote(l|is)|pousada|hostel|decolar|123 ?milhas|maxmilhas|smiles|hurb|cvc|expedia|clickbus|buser|localiza|movida|unidas)\b/],
+  ['lazer', /\b(cinema\w*|cinemark|cinepolis|kinoplex|ingressos?|ingresso\.com|sympla|eventim|ticketmaster|teatro|parque)\b/],
+  ['seguros', /\b(seguros?|seguradora|sulamerica|tokio marine)\b/],
+  ['impostos', /\b(ipva|iptu|darf|detran|receita federal)\b/],
+  ['moradia', /\b(aluguel|condominio|enel|cpfl|cemig|sabesp|copasa|sanepar|comgas|energia eletrica)\b/],
+  ['servicos', /\b(vivo|claro|tim|telefonica|internet|correios|lavanderia|cartorio)\b/],
+  ['doacoes', /\b(doacao|doacoes|unicef|medicos sem fronteiras)\b/],
+];
+// "PAG*Padaria" é a padaria, e não a maquininha.
+const MAQUININHA = /^(mercado ?pago|mercadopago|mp|pag ?seguro|pag|pg|ec|ton|stone|sumup|infinitepay|picpay|paypal|ebn|dl|dm|htm) ?\*+ ?/;
+/** `texto` já normalizado, sem acento e em minúsculas. Devolve uma categoria ou null. */
+export const palpite = (texto) => { const t = texto.replace(MAQUININHA, '').replace(/[*_\-/]+/g, ' '); return PELO_NOME.find(([, re]) => re.test(t))?.[0] ?? null; };

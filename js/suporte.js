@@ -16,14 +16,14 @@ export function parDoPagamento(l, e) {
 /** `frase` resume em uma linha; `detalhes` completa. */
 export function explicar(l, e, hoje) {
   const mes = mesLongo(mesDe(l.data)), id = l.categoria.id, detalhes = [];
-  const r = (frase) => ({ conta: Boolean(l.naConta), frase, detalhes });
+  const r = (frase) => ({ conta: Boolean(l.naConta), frase, detalhes }), lida = l.faturaPaga;
   if (l.status === 'PENDING') detalhes.push('Pendente: o banco ainda não confirmou. Ele pode mudar de valor ou sumir quando confirmar.');
   if (l.ignorada) return r('Fora das somas, porque está marcado como "Ignorar nas somas do mês".');
   if (l.moeda !== 'BRL') return r('Fora das somas, porque está em outra moeda.');
   if (id === 'pagamento-cartao') {
     const par = parDoPagamento(l, e);
-    detalhes.unshift(par ? `O outro lado é "${par.titulo}", em ${daConta(par)}, no dia ${dataCurta(par.data)}.`
-      : noBanco(l) ? 'Não achei o crédito de mesmo valor em nenhum cartão conectado. Se for de um cartão que não está no AbFi, mude a categoria para "Fatura de cartão não conectado", ou o gasto não aparece nas categorias.'
+    detalhes.unshift(lida ? `Pagou a fatura de ${mesLongo(lida.vencimento)} de ${e.contas.find((c) => c.id === lida.contaId)?.nome}, que você leu de um arquivo.` : par ? `O outro lado é "${par.titulo}", em ${daConta(par)}, no dia ${dataCurta(par.data)}.`
+      : noBanco(l) ? 'Não achei o crédito de mesmo valor em nenhum cartão conectado. Se for de um cartão que não está no AbFi, leia a fatura dele em Cartões, ou mude a categoria para "Fatura de cartão não conectado". Sem isso, o gasto não aparece nas categorias.'
         : 'Não achei o débito de mesmo valor em nenhuma conta conectada. Se você pagou por uma conta que não está no AbFi, esse dinheiro não aparece no "Saiu".');
     if (noCartao(l)) return r('Fora das somas: é o cartão recebendo o pagamento da fatura. O que conta no "Saiu" é o débito na sua conta.');
     detalhes.push('As compras desta fatura aparecem uma a uma nas categorias, no dia de cada uma, e não somam de novo no "Saiu".');
@@ -33,8 +33,10 @@ export function explicar(l, e, hoje) {
   if (id === 'aplicacoes') return r('Fora das somas: aplicar ou resgatar não é gasto nem ganho.');
   if (!l.contabiliza) return r('Fora das somas, por causa da categoria.');
   if (id === 'cartao-externo') detalhes.unshift('É a fatura de um cartão que não está conectado. As compras dele não aparecem aqui, então o pagamento também conta como gasto nas categorias.');
+  if (l.engano) detalhes.unshift('O banco classificou como pagamento de fatura. Mas ele aumenta a fatura, em vez de diminuir: por isso o app conta como compra.');
+  if (l.origem === 'arquivo') detalhes.push('Veio do arquivo da fatura que você leu em Cartões.');
   if (l.parcelas > 1) detalhes.unshift(`É a parcela ${l.parcela} de ${l.parcelas}. Cada parcela conta no mês dela.`);
-  detalhes.push(l.categoriaUsuario ? 'A categoria foi escolhida por você.' : e.regras.some((x) => normalizar(l.descricao).includes(normalizar(x.texto))) ? 'A categoria veio de uma regra sua.' : 'A categoria é automática. Você pode mudar.');
+  detalhes.push(l.categoriaUsuario ? 'A categoria foi escolhida por você.' : l.engano ? 'Escolha a categoria certa, se quiser.' : e.regras.some((x) => normalizar(l.descricao).includes(normalizar(x.texto))) ? 'A categoria veio de uma regra sua.' : 'A categoria é automática. Você pode mudar.');
   if (l.compraNoCartao) {
     if (l.data > hoje) return r(`Compra no cartão prevista para ${dataCurta(l.data)}. Ainda não entrou nas categorias de ${mes}.`);
     if (l.valor > 0) return r(l.natureza === 'despesa' ? `Reduz os gastos de ${mes}, em ${l.categoria.nome}: é dinheiro devolvido no cartão. Na conta, vira uma fatura menor.` : `É crédito no cartão, em ${l.categoria.nome}. Não entra no "Entrou": vira uma fatura menor.`);
@@ -90,19 +92,22 @@ export function conferir(e, hoje) {
   const cartoes = e.contas.filter((c) => c.ativa && c.tipo === 'CREDIT' && c.origem !== 'manual').map((c) => c.id), faturas = e.faturas.filter((f) => cartoes.includes(f.contaId));
   const gastosNaConta = l.filter((x) => noBanco(x) && x.valor < 0 && x.contabiliza);
   const daFatura = (x) => faturas.find((f) => f.total === -x.valor && diasEntre(f.fechamento ?? somarDias(f.vencimento, -10), x.data) >= 0 && diasEntre(f.vencimento, x.data) <= 10);
-  const creditos = l.filter((x) => noCartao(x) && x.valor > 0 && x.categoria.id === 'pagamento-cartao');
+  const conectado = (x) => noCartao(x) && x.conta.origem !== 'manual', creditos = l.filter((x) => conectado(x) && x.valor > 0 && x.categoria.id === 'pagamento-cartao');
+  // Fatura lida de um arquivo e ainda sem o débito que a pagou: um pagamento de cartão perto do vencimento pode ser o dela, com outro valor.
+  const comCompras = new Set(e.transacoes.map((t) => t.faturaId).filter(Boolean)), semPar = e.faturas.filter((f) => comCompras.has(f.id) && !f.pagaPor), ligados = new Set(e.faturas.map((f) => f.pagaPor).filter(Boolean));
+  const daLida = (x) => x.categoria.id === 'cartao-externo' && !ligados.has(x.id) && semPar.some((f) => { const dias = diasEntre(f.vencimento, x.data); return dias >= -10 && dias <= 20 && -x.valor <= f.total * 1.1 && -x.valor >= f.total * 0.1; });
   const grupos = [];
   const add = (tipo, titulo, texto, casos, corrigir) => {
     const novos = casos.map((itens) => ({ chave: `${tipo}:${itens.map((x) => x.id).sort().join(',')}`.slice(0, 400), itens, corrigir })).filter((c) => !vistos.has(c.chave));
     if (novos.length) grupos.push({ tipo, titulo, texto, casos: novos.sort((a, b) => (a.itens[0].data < b.itens[0].data ? 1 : -1)) });
   };
 
-  const pagos = cartoes.length ? gastosNaConta.filter((x) => daFatura(x) || creditos.some((c) => c.valor === -x.valor && perto(c, x, 10) && !parDoPagamento(c, e)) || (x.categoria.id !== 'cartao-externo' && parecePagarCartao(x))) : [];
-  add('fatura', 'Pagamento de fatura somado nas categorias', 'O "Saiu" está certo. Mas, se for de um cartão conectado, as compras já estão nas categorias, e este valor está em dobro lá e nos limites.', pagos.map((x) => [x]), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
+  const pagos = gastosNaConta.filter((x) => daLida(x) || (cartoes.length && (daFatura(x) || creditos.some((c) => c.valor === -x.valor && perto(c, x, 10) && !parDoPagamento(c, e)) || (x.categoria.id !== 'cartao-externo' && parecePagarCartao(x)))));
+  add('fatura', 'Pagamento de fatura somado nas categorias', 'O "Saiu" está certo. Mas, se for de um cartão conectado, ou de uma fatura que você leu, as compras já estão nas categorias, e este valor está em dobro lá e nos limites.', pagos.map((x) => [x]), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
 
   // Mesmo valor nos dois lados, sem nada dizer que é fatura. Se a loja já aparece no cartão, é estorno.
   const semNome = (x) => !x.categoriaUsuario && ['outros', 'transferencias'].includes(x.categoria.id), nomeDaLoja = (x) => loja(x, { n: 0, de: 0 });
-  const entradas = l.filter((x) => noCartao(x) && x.valor > 0 && semNome(x) && !dizEstorno(x.descricao) && !l.some((y) => y.contaId === x.contaId && y.valor < 0 && nomeDaLoja(y) === nomeDaLoja(x)));
+  const entradas = l.filter((x) => conectado(x) && x.valor > 0 && semNome(x) && !dizEstorno(x.descricao) && !l.some((y) => y.contaId === x.contaId && y.valor < 0 && nomeDaLoja(y) === nomeDaLoja(x)));
   add('talvez', 'Pode ser pagamento de fatura', 'O mesmo valor saiu da conta e entrou no cartão em dias próximos, mas o banco não disse que é a fatura. Se for, marque, para ele não somar nas categorias junto com as compras.', emPares(gastosNaConta.filter((x) => semNome(x) && !pagos.includes(x)), entradas, (a, c) => a.valor === -c.valor && perto(a, c, 3)), { rotulo: 'É pagamento de fatura', categoriaId: 'pagamento-cartao' });
 
   const escondidos = l.filter((x) => noBanco(x) && x.valor < 0 && ['entre-contas', 'aplicacoes'].includes(x.categoria.id) && (daFatura(x) || parecePagarCartao(x)));
@@ -113,14 +118,14 @@ export function conferir(e, hoje) {
 
   const manuais = restantes.filter((x) => x.origem === 'manual' && Math.abs(x.valor) >= MINIMO), doBanco = restantes.filter((x) => x.origem !== 'manual');
   const digitados = emPares(manuais, doBanco, (a, b) => a.valor === b.valor && perto(a, b, 2));
-  add('manual', 'Digitado por você e também trazido pelo banco', 'Se for o mesmo gasto, abra o que você digitou e exclua.', digitados);
+  add('manual', 'Digitado por você e também trazido pelo banco ou pela fatura', 'Se for o mesmo gasto, abra o que você digitou e exclua.', digitados);
 
   const usados = new Set(digitados.flat()), livres = restantes.filter((x) => noBanco(x) && Math.abs(x.valor) >= MINIMO && !usados.has(x));
   add('entre', 'Transferência entre suas contas', 'Saiu de uma conta e entrou em outra, com o mesmo valor. Se as duas são suas, não é gasto nem ganho.', emPares(livres.filter((x) => x.valor < 0), livres.filter((x) => x.valor > 0), (a, b) => a.contaId !== b.contaId && a.valor === -b.valor && perto(a, b, 1)), { rotulo: 'As duas contas são minhas', categoriaId: 'entre-contas' });
 
-  const primeiro = l.filter(noCartao).at(-1)?.data;
-  const orfaos = primeiro ? l.filter((x) => noBanco(x) && x.valor < 0 && x.categoria.id === 'pagamento-cartao' && !x.categoriaUsuario && x.data > primeiro && !parDoPagamento(x, e) && !daFatura(x)) : [];
-  add('orfao', 'Pagamento de um cartão que não achei', 'Conta no "Saiu", mas nenhum cartão conectado recebeu este valor. Se o cartão não está no AbFi, o gasto dele não aparece nas categorias.', orfaos.map((x) => [x]), { rotulo: 'O cartão não está no AbFi', categoriaId: 'cartao-externo' });
+  const primeiro = l.filter(conectado).at(-1)?.data;
+  const orfaos = primeiro ? l.filter((x) => noBanco(x) && x.valor < 0 && x.categoria.id === 'pagamento-cartao' && !x.categoriaUsuario && !x.faturaPaga && x.data > primeiro && !parDoPagamento(x, e) && !daFatura(x)) : [];
+  add('orfao', 'Pagamento de um cartão que não achei', 'Conta no "Saiu", mas nenhum cartão conectado recebeu este valor. Se o cartão não está no AbFi, o gasto dele não aparece nas categorias. Você também pode ler a fatura dele, em Cartões.', orfaos.map((x) => [x]), { rotulo: 'O cartão não está no AbFi', categoriaId: 'cartao-externo' });
   return grupos;
 }
 
@@ -130,7 +135,7 @@ export const PERGUNTAS = [
   { p: 'A fatura do cartão é contada duas vezes?', termos: 'dobro duplicado duplicada duas vezes 2x dupla pagamento fatura compras soma somar debito credito cobrada contada conta paga',
     r: (e, hoje) => {
       const pagos = e.lancamentos.filter((l) => noBanco(l) && l.valor < 0 && l.categoria.id === 'pagamento-cartao' && l.data <= hoje), n = conte(conferir(e, hoje), 'fatura');
-      return ['Não. No "Saiu", conta só o pagamento da fatura, no dia em que o dinheiro sai da conta. Nas categorias e nos limites, contam só as compras, no dia de cada uma. As duas medidas nunca são somadas.', !e.contas.some((c) => c.tipo === 'CREDIT' && c.ativa && c.origem !== 'manual') ? 'Nenhum cartão está conectado. Nesse caso, o pagamento da fatura também aparece nas categorias, porque é o único registro do gasto.'
+      return ['Não. No "Saiu", conta só o pagamento da fatura, no dia em que o dinheiro sai da conta. Nas categorias e nos limites, contam só as compras, no dia de cada uma. As duas medidas nunca são somadas.', !e.contas.some((c) => c.tipo === 'CREDIT' && c.ativa && c.origem !== 'manual') ? 'Nenhum cartão está conectado. Nesse caso, o pagamento da fatura também aparece nas categorias, porque é o único registro do gasto. Se você ler a fatura, em Cartões, as compras entram no lugar dele.'
         : n ? `Atenção: ${plural(n, 'pagamento parece', 'pagamentos parecem')} estar somando também nas categorias, junto com as compras. Veja na Conferência, nesta tela.` : pagos.length ? `Hoje há ${plural(pagos.length, 'pagamento', 'pagamentos')} de fatura no "Saiu", e não achei nenhum somando também nas categorias.` : ''];
     } },
   { p: 'Fui cobrado duas vezes por uma compra?', termos: 'cobranca cobrado cobraram dobro duplicado duplicada duas vezes 2x dupla repetido repetida igual iguais mesma compra erro indevida',
@@ -140,7 +145,12 @@ export const PERGUNTAS = [
   { p: 'Por que o "Saiu" é diferente dos meus gastos por categoria?', termos: 'saiu diferente bate bater soma total mes gasto gastos calculo calculado conta corrente saldo valor',
     r: () => ['Porque são medidas diferentes. O "Saiu" é o dinheiro que saiu das suas contas, inclusive a fatura, no dia do pagamento. As categorias mostram o que você comprou, no dia da compra, inclusive no cartão.', 'Transferência entre as suas contas e aplicação não entram em nenhuma das duas.'], composicao: true },
   { p: 'Um pagamento de fatura está somando nas categorias. Como corrijo?', termos: 'corrigir corrijo mudar errado pagamento fatura gasto categoria boleto pix dobro', r: () => ['No Extrato, toque no lançamento e mude a categoria para "Pagamento de fatura". Ele continua no "Saiu" e deixa de somar nas categorias, onde as compras já estão.', 'Isso acontece mais quando a fatura é paga por boleto ou Pix, porque o banco nem sempre informa que é pagamento de cartão.'] },
-  { p: 'Tenho um cartão que não está conectado. O que muda?', termos: 'cartao nao conectado conecta externo outro manual adicionar cadastrar inter sumiu gasto fatura', r: () => ['Em Cartões, toque em "Adicionar cartão" e informe o valor e o vencimento de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o seu patrimônio.', 'Como as compras dele não aparecem, o gasto conta quando a fatura é paga, também nas categorias. O app procura na sua conta um Pix, boleto ou débito de cartão de mesmo valor, marca como "Fatura de cartão não conectado" e dá a fatura como paga. Se não achar, mude a categoria desse pagamento à mão, e a fatura fica paga na hora.', 'Se o app escolher o pagamento errado, abra a fatura e desmarque "Já está paga".', 'Se você paga por uma conta que também não está no AbFi, use Novo lançamento com essa mesma categoria.'] },
+  { p: 'Tenho um cartão que não está conectado. O que muda?', termos: 'cartao nao conectado conecta externo outro manual adicionar cadastrar inter sumiu gasto fatura', r: () => ['O melhor é ler a fatura dele: em Cartões, toque em "Ler fatura". As compras entram uma a uma, com categoria.', 'Sem o arquivo, toque em "Adicionar cartão" e informe o valor e o vencimento de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o seu patrimônio.', 'Quando você só informa o valor, as compras não aparecem, e o gasto conta quando a fatura é paga, também nas categorias. O app procura na sua conta um Pix, boleto ou débito de cartão de mesmo valor, marca como "Fatura de cartão não conectado" e dá a fatura como paga. Se não achar, mude a categoria desse pagamento à mão, e a fatura fica paga na hora.', 'Se o app escolher o pagamento errado, abra a fatura e desmarque "Já está paga".', 'Se você paga por uma conta que também não está no AbFi, use Novo lançamento com essa mesma categoria.'] },
+  { p: 'Como leio a fatura de um cartão que não conecta?', termos: 'ler leitor leitura fatura arquivo pdf csv ofx excel importar lancar categorizar compras manual cartao nao conecta conectado',
+    r: () => ['Baixe a fatura no app do cartão, em PDF, Excel, CSV ou OFX. Em Cartões, toque em "Ler fatura" e escolha o arquivo. O app mostra cada compra com uma categoria sugerida, e você corrige o que quiser antes de lançar.', 'A soma das compras é comparada com o total da fatura. Se faltar algo, dá para lançar a diferença sem categoria, para nada ficar de fora.', 'As compras contam nas categorias e nos limites no dia de cada uma. Quando a fatura é paga, o pagamento entra no "Saiu" e deixa de contar nas categorias, para não somar em dobro. Se você pagar um valor diferente do total, a Conferência avisa.', 'Pode ler a mesma fatura de novo: as compras são trocadas, e não repetidas. Para tirar uma compra, abra o lançamento no Extrato e toque em Excluir.', 'Cartão conectado não precisa disso, porque as compras já chegam sozinhas. Se um cartão cadastrado à mão passar a conectar, exclua o cadastrado, para as compras não contarem duas vezes.'] },
+  { p: 'Como adiciono investimentos de uma corretora que não conecta?', termos: 'investimento investimentos corretora banco nao conecta conectada arquivo documento ler leitor pdf excel planilha b3 area investidor posicao carteira importar acoes cdb tesouro fundo fundos atualizar',
+    r: () => ['Baixe a posição da carteira no site da corretora, em PDF, Excel ou CSV. Em Investimentos, toque em "Ler documento" e escolha o arquivo. O app reconhece cada investimento e a classe dele, e você confere antes de salvar.', 'Se você usa mais de uma corretora, a Área do Investidor da B3 junta tudo em um arquivo só: abra Extratos, depois Posição, e baixe em Excel.', 'O que já vem de uma instituição conectada aparece desmarcado, para não contar em dobro.', 'Esses valores não mudam sozinhos. Para atualizar, leia um arquivo novo: o app muda o valor do que você já tinha e mostra o que não veio mais, caso você tenha vendido.'] },
+  { p: 'O que acontece com os arquivos que eu leio no app?', termos: 'arquivo arquivos pdf fatura extrato documento privacidade seguro seguranca guardado guarda envia enviado internet senha', r: () => ['Eles são lidos no próprio aparelho. O arquivo e a senha dele não são enviados nem guardados. Ficam no app só as compras e os investimentos que você marcou.'] },
   { p: 'Por que um lançamento está em cinza?', termos: 'cinza apagado cor fora das somas ignorado nao conta', r: () => ['Cinza quer dizer fora das somas. É o caso de transferência entre suas contas, aplicação, resgate, o crédito do pagamento dentro do cartão e o que você marcou para ignorar.', 'Na compra no cartão, só o valor fica em cinza: ela já conta nas categorias, e entra no "Saiu" quando a fatura é paga.', 'Toque no lançamento: a explicação aparece no alto.'] },
   { p: 'O que quer dizer "pendente"?', termos: 'pendente pendencia confirmado autorizacao processando', r: () => ['O banco avisou do lançamento, mas ainda não confirmou. Quando confirmar, o valor pode mudar um pouco, ou o lançamento pode sumir. O nome, a categoria e a nota que você deu passam para o confirmado.', 'Mesmo pendente, ele já conta. Um gasto ou ganho na conta entra no "Saiu" ou no "Entrou". Uma compra no cartão entra nas categorias, e no "Saiu" só quando a fatura é paga.'] },
   { p: 'O que quer dizer "previsto"?', termos: 'previsto prevista futuro futura ainda vai acontecer agendado proximo dia', r: () => ['É um lançamento com data depois de hoje, como uma conta que você já registrou ou uma parcela que ainda vai cair.', 'Ele não entra nas somas até o dia chegar. O Resumo e o Extrato mostram o total previsto à parte, logo abaixo de "Entrou" e "Saiu".'] },

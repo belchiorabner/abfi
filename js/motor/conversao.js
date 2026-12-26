@@ -1,6 +1,6 @@
 // Fronteira com a Pluggy: conversão dos dados dela para o formato do app. Vale para o servidor e para o iPhone.
 import { categoriaDaPluggy } from '../categorias.js';
-import { normalizar, somarMesesData } from '../nucleo.js';
+import { dizPagamentoNoCartao, somarMesesData } from '../nucleo.js';
 
 const centavos = (v) => (v == null ? null : Math.round(v * 100));
 const brasilia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -40,8 +40,6 @@ export function converterConta(a, item) {
   };
 }
 
-const PAGAMENTO_NO_CARTAO = /\b(pagamento|pagto|pgto)\b.*\b(recebido|efetuado|fatura|cartao|debito automatico)\b|^(pagamento|pagto|pgto)$/;
-
 export function converterTransacao(t, conta) {
   // Conta: `type` diz a direção. Cartão: o sinal diz (positivo = compra, negativo = pagamento ou estorno).
   const bruto = centavos(t.amountInAccountCurrency ?? t.amount);
@@ -57,7 +55,7 @@ export function converterTransacao(t, conta) {
   const descricao = String(t.description || t.descriptionRaw || 'Sem descrição');
   let categoriaAuto = categoriaDaPluggy(t.categoryId);
   if (conta.tipo === 'CREDIT') {
-    if (valor > 0 && (t.operationType === 'PAGAMENTO_FATURA' || PAGAMENTO_NO_CARTAO.test(normalizar(descricao)))) categoriaAuto = 'pagamento-cartao';
+    if (valor > 0 && (t.operationType === 'PAGAMENTO_FATURA' || dizPagamentoNoCartao(descricao))) categoriaAuto = 'pagamento-cartao';
   } else if (t.operationType === 'TRANSFERENCIA_SALDO_RESERVADO') categoriaAuto = 'aplicacoes';
   else if (pagador && pagador === recebedor) categoriaAuto = 'entre-contas';
   return {

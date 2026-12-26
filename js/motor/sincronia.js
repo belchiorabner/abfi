@@ -88,7 +88,7 @@ function gravarTransacoes(b, contaId, transacoes, { desde, hoje, completa }) {
 const editada = (t) => Boolean(t.categoriaUsuario || t.descricaoUsuario || t.nota || t.ignorada);
 const nomeDaLoja = (t) => loja(t, { n: t.parcela ?? 0, de: t.parcelas ?? 0 }), numeroDoDia = (d) => Date.parse(d) / 864e5;
 /** Junta cada lançamento antigo com o novo que ficou no lugar dele, um para um: [[antigo, novo]]. */
-function casarTrocados(antigas, novas, folga = 5) {
+export function casarTrocados(antigas, novas, folga = 5) {
   if (!antigas.length || !novas.length) return [];
   const porDia = new Map(), candidatos = [];
   for (const x of novas) { const d = numeroDoDia(x.dataOrigem); porDia.set(d, [...(porDia.get(d) ?? []), { x, nome: nomeDaLoja(x) }]); }
@@ -107,7 +107,7 @@ function casarTrocados(antigas, novas, folga = 5) {
   return pares;
 }
 /** O novo herda as suas edições e o que você já conferiu. O antigo sai. */
-function passarAdiante(b, pares) {
+export function passarAdiante(b, pares) {
   if (!pares.length) return;
   for (const [a, x] of pares) {
     if (editada(a) && !editada(x)) b.executar('UPDATE transacoes SET categoriaUsuario = ?, descricaoUsuario = ?, nota = ?, ignorada = ? WHERE id = ?', a.categoriaUsuario, a.descricaoUsuario, a.nota, a.ignorada, x.id);

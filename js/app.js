@@ -1,5 +1,7 @@
 import { aparelho, atualizarSePreciso, chamar, demo, entregar } from './armazem.js';
+import { CLASSES_A_MAO, cotejar, lerInvestimentos } from './carteira.js';
 import { comparar, lerDocumento } from './documento.js';
+import { dataNaFatura, depoisDoVencimento, jaConectado, lerFaturaDe, sugerir } from './fatura.js';
 import { barras, linha } from './graficos.js';
 import * as n from './nucleo.js';
 import { composicaoDoMes, conferir, explicar, PERGUNTAS, procurar } from './suporte.js';
@@ -72,7 +74,7 @@ const telas = {
     return {
       corpo: html`${cabecalho('Resumo', html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
       <section class="faixa campo heroi"><div><h2>Patrimônio</h2>${grande(p.total)}${historico.length > 1 ? html`<div class="grafico" id="g-patrimonio"></div>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
-        <dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Bens</dt><dd>${dinheiro(p.bens)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div>${p.foraDaSoma > 0 && html`<p class="suave pequeno">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</dl></section>
+        <div><dl class="pilha"><div><dt>Contas</dt><dd>${dinheiro(p.contas)}</dd></div><div><dt>Investimentos</dt><dd>${dinheiro(p.investimentos)}</dd></div><div><dt>Bens</dt><dd>${dinheiro(p.bens)}</dd></div><div><dt>Cartões a pagar</dt><dd>${dinheiro(-p.cartoes)}</dd></div></dl>${p.foraDaSoma > 0 && html`<p class="suave pequeno" style="margin-top:12px">${p.foraDaSoma} em outra moeda, fora da soma.</p>`}</div></section>
       ${avisos.length > 0 && html`<section class="faixa"><h2 class="topo">Atenção</h2><ul class="avisos">${avisos.map((a) => html`<li class="${a.critico ? 'alerta' : ''}"><a href="#${a.rota}">${a.texto}</a></li>`)}</ul></section>`}
       <section class="faixa duas"><div><div class="topo"><h2>Mês a mês</h2>${navMes()}</div>${trio(mes)}${previsao(mes.previsto)}${outrasMoedas(e.lancamentos.filter((l) => n.mesDe(l.data) === ui.mes && l.data <= hoje))}${ressalva(mes, nomeDoMes(ui.mes))}
           <div class="grafico" id="g-meses"></div><p class="legenda"><span class="l-entrou">Entrou</span><span>Saiu</span></p>
@@ -91,7 +93,7 @@ const telas = {
       corpo: html`${cabecalho('Extrato', navMes(), html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
       <section class="faixa"><div class="filtros"><label>Buscar<input id="f-busca" type="search" value="${f.busca}" placeholder="Descrição, nota ou valor"></label>
         <label>Período<select id="f-periodo">${opcoes([['mes', 'Mês escolhido'], ['ano', 'Últimos 12 meses'], ['tudo', 'Tudo']], f.periodo)}</select></label>
-        <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.filter((c) => !(c.origem === 'manual' && c.tipo === 'CREDIT')).map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
+        <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.filter((c) => !(c.origem === 'manual' && c.tipo === 'CREDIT') || e.transacoes.some((t) => t.contaId === c.id)).map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
         <label>Categoria<select id="f-categoria"><option value="">Todas</option>${opcoesCategoria(f.categoria)}</select></label>
         <label>Tipo<select id="f-natureza">${opcoes([['', 'Todos'], ['conta', 'Entrou e saiu da conta'], ['cartao', 'Compras no cartão'], ['despesa', 'Gastos'], ['receita', 'Receitas'], ['neutro', 'Fora das somas']], f.natureza)}</select></label></div></section>
       <section class="faixa" id="extrato"></section>`,
@@ -101,17 +103,17 @@ const telas = {
 
   cartoes() {
     const cartoes = e.contas.filter((c) => c.ativa && c.tipo === 'CREDIT').map((c) => n.resumoDoCartao(c, e, hoje)).sort((a, b) => a.manual - b.manual);
-    return { corpo: html`${cabecalho('Cartões', html`<button class="botao cheio" data-acao="novo-cartao">Adicionar cartão</button>`)}${cartoes.length ? html`${todasAsFaturas()}${cartoes.map((r) => {
+    return { corpo: html`${cabecalho('Cartões', html`<div class="dois"><button class="botao" data-acao="ler-fatura">Ler fatura</button><button class="botao cheio" data-acao="novo-cartao">Adicionar cartão</button></div>`)}${cartoes.length ? html`${todasAsFaturas()}${cartoes.map((r) => {
       if (r.manual) return cartaoManual(r);
       const v = r.vencidas[0], c = r.conta, usado = c.limite && c.limiteDisponivel != null ? c.limite - c.limiteDisponivel : null, maior = Math.max(1, ...r.faturas.map((f) => f.total)), perto = r.vencimento && !r.paga && n.diasEntre(hoje, r.vencimento) <= 7;
       return html`<section class="faixa"><div class="topo"><h2>${c.nome}</h2><span class="suave">${juntar(c.instituicao, c.final && `final ${c.final}`)}</span></div>
         <dl class="trio"><div><dt>Fatura em aberto, estimada</dt><dd>${r.emAberto == null ? 'Sem data de fechamento' : dinheiro(r.emAberto)}</dd></div>
-          ${v ? html`<div><dt>Fatura vencida</dt><dd class="alerta">${dinheiro(v.falta)}</dd><span class="pequeno suave">${v.pago > 0 && `de ${dinheiro(v.total)}, `}venceu em ${dataCurta(v.vencimento)}</span><button class="elo pequeno" data-paguei="${v.id}">Já paguei</button></div>` : html`<div><dt>${r.proxima ? 'Fatura fechada' : 'Próximo vencimento'}</dt><dd class="${perto ? 'alerta' : ''}">${r.proxima ? dinheiro(r.proxima.total) : r.vencimento ? dataCurta(r.vencimento) : 'Não informado'}</dd>${r.proxima && html`<span class="pequeno suave">${r.paga ? 'paga' : `vence em ${dataCurta(r.proxima.vencimento)}${r.proxima.pago > 0 ? `, faltam ${dinheiro(r.proxima.falta)}` : ''}`}</span>`}</div>`}
+          ${v ? html`<div><dt>Fatura vencida</dt><dd class="alerta">${dinheiro(v.falta)}</dd><dd class="extra">${v.pago > 0 && `de ${dinheiro(v.total)}, `}venceu em ${dataCurta(v.vencimento)}</dd><dd class="extra"><button class="elo" data-paguei="${v.id}">Já paguei</button></dd></div>` : html`<div><dt>${r.proxima ? 'Fatura fechada' : 'Próximo vencimento'}</dt><dd class="${perto ? 'alerta' : ''}">${r.proxima ? dinheiro(r.proxima.total) : r.vencimento ? dataCurta(r.vencimento) : 'Não informado'}</dd>${r.proxima && html`<dd class="extra">${r.paga ? 'paga' : `vence em ${dataCurta(r.proxima.vencimento)}${r.proxima.pago > 0 ? `, faltam ${dinheiro(r.proxima.falta)}` : ''}`}</dd>`}</div>`}
           <div><dt>Limite disponível</dt><dd class="${c.limiteDisponivel < 0 ? 'alerta' : ''}">${c.limiteDisponivel == null ? 'Não informado' : dinheiro(c.limiteDisponivel)}</dd></div></dl>
         ${usado != null && html`<div class="${usado > c.limite * 0.9 ? 'estourou' : ''}">${barra(usado / c.limite)}<p class="suave pequeno" style="margin:8px 0 30px">${dinheiro(usado)} usados de ${dinheiro(c.limite)}. Inclui parcelas que ainda não venceram.</p></div>`}
         <div class="duas"><div><h3 class="topo">Faturas fechadas</h3>${r.faturas.length ? html`<ul class="rank">${r.faturas.slice(0, 8).map((f) => html`<li><div class="rotulo"><span>${inicial(mesLongo(f.vencimento))}</span><span>${dinheiro(f.total)}</span></div>${barra(f.total / maior)}</li>`)}</ul>` : html`<p class="vazio">O banco ainda não informou faturas fechadas.</p>`}</div>
-          <div><h3 class="topo">Parcelas em andamento</h3>${r.parcelamentos.length ? html`<ul class="lista">${r.parcelamentos.map((p) => html`<li><div class="item"><span class="nome">${p.nome}</span><span class="valor">${dinheiro(p.restante)}</span><span class="sub">parcela ${p.parcela} de ${p.parcelas}, ${dinheiro(p.valor)} por mês</span><span class="sub">até ${mesLongo(p.termina)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma compra parcelada em aberto.</p>`}</div></div></section>`;
-    })}` : html`<section class="faixa"><div class="vazio">Nenhum cartão por aqui. Os cartões chegam junto com o banco conectado. Se o seu banco não conecta, toque em Adicionar cartão e informe o valor da fatura.<br><a class="botao" href="#conexoes">Conectar banco</a></div></section>`}` };
+          <div><h3 class="topo">Parcelas em andamento</h3>${r.parcelamentos.length ? html`<ul class="lista">${r.parcelamentos.map(linhaParcela)}</ul>` : html`<p class="vazio">Nenhuma compra parcelada em aberto.</p>`}</div></div></section>`;
+    })}` : html`<section class="faixa"><div class="vazio">Nenhum cartão por aqui. Os cartões chegam junto com o banco conectado. Se o seu banco não conecta, toque em Ler fatura e escolha o arquivo dela, ou em Adicionar cartão e informe só o valor.<br><a class="botao" href="#conexoes">Conectar banco</a></div></section>`}` };
   },
 
   planejamento() {
@@ -128,14 +130,14 @@ const telas = {
     const p = n.patrimonio([], e.investimentos), classes = n.alocacao(e.investimentos), r = n.resultadoInvestimentos(e.investimentos), historico = e.historico.map((h) => ({ data: h.data, valor: h.investimentos })), temHistorico = historico.filter((h) => h.valor).length > 1;
     const lista = [...e.investimentos].sort((a, b) => b.saldo - a.saldo), vencem = e.investimentos.filter((i) => i.vencimento >= hoje).sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1)).slice(0, 5);
     return {
-      corpo: html`${cabecalho('Investimentos', html`<button class="botao cheio" data-acao="nova-posicao">Adicionar posição</button>`)}
+      corpo: html`${cabecalho('Investimentos', html`<div class="dois"><button class="botao" data-acao="ler-investimentos">Ler documento</button><button class="botao cheio" data-acao="nova-posicao">Adicionar posição</button></div>`)}
       ${lista.length ? html`<section class="faixa campo heroi"><div><h2>Total investido hoje</h2>${grande(p.total)}${temHistorico ? html`<div class="grafico" id="g-investimentos"></div><p class="suave pequeno">Saldo ao longo do tempo. Aportes e resgates também movem a linha.</p>` : html`<p class="suave">A linha de evolução aparece a partir do segundo dia de uso.</p>`}</div>
-        <dl class="pilha"><div><dt>Resultado informado</dt><dd class="${r.valor < 0 ? 'alerta' : ''}">${r.posicoes ? comSinal(r.valor) : 'Não informado'}</dd>${r.posicoes > 0 && html`<span class="pequeno suave">em ${r.posicoes} de ${r.de} posições</span>`}</div><div><dt>Posições</dt><dd>${lista.length}</dd></div></dl></section>
+        <dl class="pilha"><div><dt>Resultado informado</dt><dd class="${r.valor < 0 ? 'alerta' : ''}">${r.posicoes ? comSinal(r.valor) : 'Não informado'}</dd>${r.posicoes > 0 && html`<dd class="extra">em ${r.posicoes} de ${r.de} posições</dd>`}</div><div><dt>Posições</dt><dd>${lista.length}</dd></div></dl></section>
       <section class="faixa duas"><div><h2 class="topo">Por classe</h2><ul class="rank">${classes.map((c) => html`<li><div class="rotulo"><span>${c.classe}</span><span>${dinheiro(c.valor)}<em>${porcento(c.fracao)}</em></span></div>${barra(c.valor / classes[0].valor)}</li>`)}</ul></div>
         <div><h2 class="topo">Próximos vencimentos</h2>${vencem.length ? html`<ul class="lista">${vencem.map((i) => html`<li><div class="item"><span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${n.descreverTaxa(i)}</span><span class="sub">${dataCurta(i.vencimento)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma posição com vencimento.</p>`}</div></section>
       <section class="faixa"><h2 class="topo">Posições</h2><ul class="lista">${lista.map((i) => { const c = html`<span class="nome">${i.nome}</span><span class="valor">${dinheiro(i.saldo, i.moeda)}</span><span class="sub">${juntar(n.classeDe(i), i.instituicao, n.descreverTaxa(i), i.vencimento && `vence em ${dataCurta(i.vencimento)}`)}</span><span class="sub ${i.resultado < 0 ? 'alerta' : ''}">${i.resultado != null ? comSinal(i.resultado, i.moeda) : ''}</span>`; return html`<li>${i.origem === 'manual' ? html`<button class="item" data-posicao="${i.id}">${c}</button>` : html`<div class="item">${c}</div>`}</li>`; })}</ul>
         <p class="suave pequeno" style="margin-top:14px;max-width:72ch">Nas posições conectadas, o saldo e o resultado são os que a instituição informa, e o cálculo do resultado varia entre elas. Confira o informe oficial antes de usar em imposto.</p></section>`
-      : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance, como cripto, você adiciona à mão. Imóveis e veículos ficam em Bens, no Resumo.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
+      : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance você adiciona à mão, ou traz de um arquivo da corretora em Ler documento. Imóveis e veículos ficam em Bens, no Resumo.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
       depois() { if (temHistorico && lista.length) linha($('#g-investimentos'), historico, 'Investimentos'); },
     };
   },
@@ -149,8 +151,8 @@ const telas = {
       <section class="faixa pela-compra"><div class="topo"><h2>Conferência</h2>${e.conferidos.some((c) => !c.startsWith('paga:')) && html`<button class="elo" data-acao="rever-conferidos">Rever os que marquei como certos</button>`}</div>
         ${casos ? html`<p class="suave texto">O app comparou os últimos 12 meses e achou ${casos} ${casos === 1 ? 'caso' : 'casos'} para você olhar. São suspeitas, não erros confirmados.</p>${grupos.map((g) => html`<div class="grupo"><h3>${g.titulo} <span class="suave">(${g.casos.length})</span></h3><p class="suave pequeno texto">${g.texto}</p>${g.casos.slice(0, ui.abertos === g.tipo ? 999 : 5).map((c) => html`<div class="caso"><ul class="lista">${c.itens.map((l) => linhaLancamento(l, true))}</ul><p class="decidir">${c.corrigir && html`<button class="elo" data-corrigir="${c.chave}">${c.corrigir.rotulo}</button>`}<button class="elo" data-certo="${c.chave}">Está certo assim</button></p></div>`)}${g.casos.length > 5 && ui.abertos !== g.tipo && html`<button class="botao" data-abertos="${g.tipo}">Mostrar os ${g.casos.length}</button>`}</div>`)}`
         : html`<p class="texto">Nada suspeito nos últimos 12 meses.</p><p class="suave pequeno texto" style="margin-top:4px">O app procura pagamento de fatura somado nas categorias, cobranças iguais, lançamento digitado em dobro e transferência entre as suas contas.</p>`}</section>
-      <section class="faixa"><h2 class="topo">Comparar com o extrato ou a fatura</h2><p class="suave texto">Baixe o arquivo no banco, em PDF, OFX ou CSV, e escolha a conta. O app mostra o que está em um e falta no outro. O arquivo não é guardado, e nada é alterado.</p>
-        ${comparaveis.length ? html`<form data-envio="comparar" class="comparar"><label>Conta ou cartão<select id="a-conta" name="contaId">${opcoes(comparaveis.map((c) => [c.id, juntar(c.nome, c.final && `final ${c.final}`)]), ui.arquivo?.contaId)}</select></label><label>Arquivo<input id="a-arquivo" name="arquivo" type="file" accept=".pdf,.ofx,.csv,.txt,application/pdf,text/csv,text/plain,application/x-ofx"></label><label>Senha do PDF (se tiver)<input id="a-senha" name="senha" type="password" autocomplete="off"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Comparar</button></div></form>` : html`<p class="vazio">Conecte um banco para ter com o que comparar.</p>`}
+      <section class="faixa"><h2 class="topo">Comparar com o extrato ou a fatura</h2><p class="suave texto">Baixe o arquivo no banco, em PDF, OFX, CSV ou Excel, e escolha a conta. O app mostra o que está em um e falta no outro. O arquivo não é guardado, e nada é alterado.</p>
+        ${comparaveis.length ? html`<form data-envio="comparar" class="comparar"><label>Conta ou cartão<select id="a-conta" name="contaId">${opcoes(comparaveis.map((c) => [c.id, juntar(c.nome, c.final && `final ${c.final}`)]), ui.arquivo?.contaId)}</select></label><label>Arquivo<input id="a-arquivo" name="arquivo" type="file" accept="${TIPOS_DE_ARQUIVO}"></label><label>Senha do PDF (se tiver)<input id="a-senha" name="senha" type="password" autocomplete="off"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Comparar</button></div></form>` : html`<p class="vazio">Conecte um banco para ter com o que comparar.</p>`}
         <div id="comparacao" class="pela-compra">${ui.arquivo && resultadoDaComparacao()}</div></section>`,
       depois: desenharRespostas,
     };
@@ -197,7 +199,7 @@ function desenharExtrato() {
   const ate = lista.filter((l) => l.data <= hoje), depois = lista.filter((l) => l.data > hoje);
   for (const l of lista.slice(0, ui.limite)) dias.set(l.data, [...(dias.get(l.data) ?? []), l]);
   por($('#extrato'), lista.length ? html`${compras ? html`${trio(n.resumirCompras(ate), 'Diferença', 'Receitas', 'Gastos')}<p class="suave pequeno abaixo">Soma dos lançamentos filtrados, no dia de cada compra, inclusive no cartão.</p>${previsao(n.resumirCompras(depois), ['a receber', 'em gastos'])}` : html`${trio(n.resumir(ate))}${previsao(n.resumir(depois))}`}${outrasMoedas(ate)}${inteiro && ressalva(n.resumir(ate), f.periodo === 'mes' && nomeDoMes(ui.mes))}<div class="topo" style="margin:0"><span class="suave pequeno">${lista.length} ${lista.length === 1 ? 'lançamento' : 'lançamentos'}</span>${!demo && html`<button class="elo" data-acao="exportar">Baixar planilha (CSV)</button>`}</div>
-    ${[...dias].map(([d, ls]) => html`<h3 class="dia"><span>${inicial(diaSemana(d))}${d.slice(0, 4) !== hoje.slice(0, 4) && ` de ${d.slice(0, 4)}`}</span><span>${lista.length <= ui.limite && doDia(ls)}</span></h3><ul class="lista ${compras ? 'pela-compra' : ''}">${ls.map((l) => linhaLancamento(l))}</ul>`)}
+    ${[...dias].map(([d, ls]) => html`<h2 class="dia"><span>${inicial(diaSemana(d))}${d.slice(0, 4) !== hoje.slice(0, 4) && ` de ${d.slice(0, 4)}`}</span><span>${lista.length <= ui.limite && doDia(ls)}</span></h2><ul class="lista ${compras ? 'pela-compra' : ''}">${ls.map((l) => linhaLancamento(l))}</ul>`)}
     ${lista.length > ui.limite && html`<p style="margin-top:20px"><button class="botao" data-acao="mostrar-mais">Mostrar mais ${Math.min(150, lista.length - ui.limite)}</button></p>`}`
     : html`<div class="vazio">Nada encontrado com esses filtros.<br><button class="botao" data-acao="limpar-filtros">Limpar filtros</button></div>`);
 }
@@ -211,15 +213,19 @@ function todasAsFaturas() {
       <div><h2 class="topo">Por mês de vencimento</h2>${meses.length ? html`<ul class="rank">${meses.map((m) => html`<li><div class="rotulo"><span>${inicial(mesLongo(m.mes))}${m.estimada && html` <small class="suave">com estimativa</small>`}</span><span>${dinheiro(m.total)}</span></div>${barra(m.total / maior)}</li>`)}</ul>
         ${colunas.length > 1 && html`<details><summary>Ver cada cartão em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th>${colunas.map((c) => html`<th>${c.nome}</th>`)}<th>Total</th></tr></thead><tbody>${meses.map((m) => html`<tr><td>${mesLongo(m.mes)}</td>${colunas.map((c) => html`<td>${dinheiro(m.partes.filter((p) => p.conta === c).reduce((s, p) => s + p.valor, 0))}</td>`)}<td>${dinheiro(m.total)}</td></tr>`)}</tbody></table></div></details>`}` : html`<p class="vazio">Nenhuma fatura informada ainda.</p>`}</div></section>`;
 }
-const cartaoManual = (r) => html`<section class="faixa"><div class="topo"><h2>${r.conta.nome}</h2><button class="elo" data-cartao="${r.conta.id}">Editar cartão</button></div><p class="suave texto" style="margin:-8px 0 16px">Cadastrado à mão. Quando uma fatura fechar, informe o valor aqui.</p>
-  <ul class="lista">${r.faturas.slice(0, 12).map((f) => html`<li><button class="item" data-fatura="${f.id}"><span class="nome">${inicial(mesLongo(f.vencimento))}</span><span class="valor">${dinheiro(f.total)}</span><span class="sub ${!f.quitada && f.vencimento < hoje ? 'alerta' : ''}">${f.quitada ? 'paga' : `${f.vencimento < hoje ? 'venceu' : 'vence'} em ${dataCurta(f.vencimento)}`}</span></button></li>`)}</ul><p style="margin-top:16px"><button class="botao" data-nova-fatura="${r.conta.id}">Nova fatura</button></p></section>`;
+const quantasLidas = (id) => { const q = e.transacoes.filter((t) => t.faturaId === id).length; return q > 0 && `${q} ${q === 1 ? 'lançamento lido' : 'lançamentos lidos'}`; };
+const linhaParcela = (p) => html`<li><div class="item"><span class="nome">${p.nome}</span><span class="valor">${dinheiro(p.restante)}</span><span class="sub">parcela ${p.parcela} de ${p.parcelas}, ${dinheiro(p.valor)} por mês</span><span class="sub">até ${mesLongo(p.termina)}</span></div></li>`;
+const cartaoManual = (r) => html`<section class="faixa"><div class="topo"><h2>${r.conta.nome}</h2><button class="elo" data-cartao="${r.conta.id}">Editar cartão</button></div><p class="suave texto" style="margin:-8px 0 16px">Cadastrado à mão. Quando uma fatura fechar, leia o arquivo dela ou informe só o valor.</p>
+  <ul class="lista">${r.faturas.slice(0, 12).map((f) => html`<li><button class="item" data-fatura="${f.id}"><span class="nome">${inicial(mesLongo(f.vencimento))}</span><span class="valor">${dinheiro(f.total)}</span><span class="sub ${!f.quitada && f.vencimento < hoje ? 'alerta' : ''}">${f.quitada ? 'paga' : `${f.vencimento < hoje ? 'venceu' : 'vence'} em ${dataCurta(f.vencimento)}`}</span><span class="sub">${quantasLidas(f.id)}</span></button></li>`)}</ul>
+  ${r.parcelamentos.length > 0 && html`<details><summary>Parcelas em andamento (${r.parcelamentos.length})</summary><ul class="lista">${r.parcelamentos.map(linhaParcela)}</ul></details>`}
+  <p class="acoes" style="margin-top:16px"><button class="botao" data-ler-fatura="${r.conta.id}">Ler fatura</button><button class="botao" data-nova-fatura="${r.conta.id}">Informar valor</button>${e.transacoes.some((t) => t.contaId === r.conta.id) && html`<button class="elo" data-compras="${r.conta.id}">Ver compras no Extrato</button>`}</p></section>`;
 const camposDaFatura = (f, vencimento) => html`<div class="par">${campoValor('total', 'Valor da fatura', f ? paraCampo(f.total) : '')}<label>Vencimento<input id="d-vencimento" type="date" name="vencimento" value="${f?.vencimento ?? vencimento}"></label></div><label class="marcar"><input type="checkbox" id="d-paga" name="paga" ${f && f.pago >= f.total ? html`checked` : ''}> Já está paga</label>`;
 const lerFatura = (d) => { if (!n.dataValida(d.vencimento)) throw new Error('Confira o vencimento.'); return { total: exigirValor(d.total, 'o valor da fatura'), vencimento: d.vencimento, paga: Boolean(d.paga) }; };
-const novoCartao = () => abrir('Adicionar cartão', html`<p class="suave pequeno">Para cartões de bancos que não conectam. Os conectados chegam sozinhos, então não os repita aqui.</p>${campoTexto('nome', 'Nome do cartão', '', 60)}${camposDaFatura(null, '')}<p class="suave pequeno">A fatura entra no total e, até ser paga, diminui o seu patrimônio. O gasto conta quando o pagamento sair da sua conta.</p>`, (d) => { if (!d.nome.trim()) throw new Error('Dê um nome ao cartão.'); return enviar('POST', 'cartoes', { nome: d.nome, ...lerFatura(d) }, 'Cartão adicionado'); });
-const editarCartao = (c) => abrir('Editar cartão', campoTexto('nome', 'Nome do cartão', c.nome, 60), (d) => enviar('PATCH', `cartoes/${c.id}`, { nome: d.nome }, 'Cartão salvo'), { excluir: excluir(`Excluir ${c.nome}?`, `As faturas que você informou deste cartão também serão excluídas. ${SEM_VOLTA}`, () => enviar('DELETE', `cartoes/${c.id}`, {}, 'Cartão excluído')) });
+const novoCartao = () => abrir('Adicionar cartão', html`<p class="suave pequeno">Para cartões de bancos que não conectam. Os conectados chegam sozinhos, então não os repita aqui.</p>${campoTexto('nome', 'Nome do cartão', '', 60)}${camposDaFatura(null, '')}<p class="suave pequeno">A fatura entra no total e, até ser paga, diminui o seu patrimônio. O gasto conta quando o pagamento sair da sua conta. Se você tem o arquivo da fatura, cancele e use Ler fatura: as compras entram uma a uma, já com categoria.</p>`, (d) => { if (!d.nome.trim()) throw new Error('Dê um nome ao cartão.'); return enviar('POST', 'cartoes', { nome: d.nome, ...lerFatura(d) }, 'Cartão adicionado'); });
+const editarCartao = (c) => abrir('Editar cartão', campoTexto('nome', 'Nome do cartão', c.nome, 60), (d) => enviar('PATCH', `cartoes/${c.id}`, { nome: d.nome }, 'Cartão salvo'), { excluir: excluir(`Excluir ${c.nome}?`, `As faturas deste cartão, e as compras lidas delas, também serão excluídas. ${SEM_VOLTA}`, () => enviar('DELETE', `cartoes/${c.id}`, {}, 'Cartão excluído')) });
 function editarFatura(f, contaId = f.contaId) {
   const ultima = e.faturas.filter((x) => x.contaId === contaId).map((x) => x.vencimento).sort().at(-1);
-  abrir(juntar(f ? 'Editar fatura' : 'Nova fatura', e.contas.find((c) => c.id === contaId).nome), camposDaFatura(f, ultima ? n.somarMesesData(ultima, 1) : ''), (d) => enviar(f ? 'PATCH' : 'POST', f ? `faturas/${f.id}` : 'faturas', { contaId, ...lerFatura(d) }, 'Fatura salva'), { excluir: f && excluir('Excluir esta fatura?', `${inicial(mesLongo(f.vencimento))}, ${dinheiro(f.total)}. ${SEM_VOLTA}`, () => enviar('DELETE', `faturas/${f.id}`, {}, 'Fatura excluída')) });
+  abrir(juntar(f ? 'Editar fatura' : 'Nova fatura', e.contas.find((c) => c.id === contaId).nome), camposDaFatura(f, ultima ? n.somarMesesData(ultima, 1) : ''), (d) => enviar(f ? 'PATCH' : 'POST', f ? `faturas/${f.id}` : 'faturas', { contaId, ...lerFatura(d) }, 'Fatura salva'), { excluir: f && excluir('Excluir esta fatura?', `${inicial(mesLongo(f.vencimento))}, ${dinheiro(f.total)}.${quantasLidas(f.id) ? ` Saem também: ${quantasLidas(f.id)} do arquivo dela.` : ''} ${SEM_VOLTA}`, () => enviar('DELETE', `faturas/${f.id}`, {}, 'Fatura excluída')) });
 }
 
 /* ---------- suporte ---------- */
@@ -251,17 +257,17 @@ function resultadoDaComparacao() {
 }
 
 /* ---------- diálogos ---------- */
-function abrir(titulo, campos, salvar, { excluir, botao = 'Salvar' } = {}) {
-  por(dialogo, html`<form novalidate><h2 id="dialogo-titulo">${titulo}</h2>${campos}<p class="erro" role="alert"></p><div class="acoes"><button class="botao cheio" value="ok">${botao}</button><button type="button" class="botao" data-fechar>Cancelar</button>${excluir && html`<button type="button" class="botao perigo" data-excluir>${excluir[0]}</button>`}</div></form>`);
+function abrir(titulo, campos, salvar, { excluir, botao = 'Salvar', longo } = {}) {
+  por(dialogo, html`<form novalidate class="${longo && 'longo'}"><h2 id="dialogo-titulo" ${longo && html`tabindex="-1" autofocus`}>${titulo}</h2>${campos}<p class="erro" role="alert"></p><div class="acoes"><button class="botao cheio" value="ok">${botao}</button><button type="button" class="botao" data-fechar>Cancelar</button>${excluir && html`<button type="button" class="botao perigo" data-excluir>${excluir[0]}</button>`}</div></form>`);
   const form = $('form', dialogo);
   form.addEventListener('input', () => { $('.erro', form).textContent = ''; });
   const executar = async (f) => {
     const botoes = form.querySelectorAll('.acoes button'); $('.erro', form).textContent = ''; botoes.forEach((b) => { b.disabled = true; });
-    try { await f(); dialogo.close(); } catch (erro) { $('.erro', form).textContent = erro.message; botoes.forEach((b) => { b.disabled = false; }); }
+    try { await f(); dialogo.close(); } catch (erro) { $('.erro', form).textContent = erro.message; $('.erro', form).scrollIntoView({ block: 'nearest' }); botoes.forEach((b) => { b.disabled = false; }); }
   };
   form.addEventListener('submit', (ev) => { ev.preventDefault(); executar(() => salvar(Object.fromEntries(new FormData(form)), form)); });
   $('[data-excluir]', form)?.addEventListener('click', () => executar(excluir[1]));
-  dialogo.showModal();
+  dialogo.showModal(); dialogo.scrollTop = 0;
 }
 const confirmar = (titulo, texto, botao, f) => abrir(titulo, texto.split('\n\n').map((t) => html`<p>${t}</p>`), f, { botao });
 /** Nada some com um toque só. O segundo diálogo abre depois que o primeiro fecha. */
@@ -290,18 +296,19 @@ function novoLancamento() {
   $('#d-modo').addEventListener('change', (ev) => { $('#d-vezes').disabled = ev.target.value === 'nao'; });
 }
 function editarLancamento(id) {
-  const l = e.lancamentos.find((x) => x.id === id), manual = l.origem === 'manual', serie = manual && l.serie && e.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
-  abrir(manual ? 'Editar lançamento' : comSinal(l.valor, l.moeda), html`${manual ? html`${direcao(l.valor < 0 ? -1 : 1)}${campoValor('valor', 'Valor', paraCampo(Math.abs(l.valor)))}<label>Data<input id="d-data" type="date" name="data" value="${l.data}"></label>` : html`<p class="suave">${juntar(dataCurta(l.data), l.conta?.nome, l.descricaoUsuario && `no banco: ${l.descricao}`)}</p>`}
+  const l = e.lancamentos.find((x) => x.id === id), manual = l.origem === 'manual', lido = l.origem === 'arquivo', serie = manual && l.serie && e.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
+  abrir(manual ? 'Editar lançamento' : comSinal(l.valor, l.moeda), html`${manual ? html`${direcao(l.valor < 0 ? -1 : 1)}${campoValor('valor', 'Valor', paraCampo(Math.abs(l.valor)))}<label>Data<input id="d-data" type="date" name="data" value="${l.data}"></label>` : html`<p class="suave">${juntar(dataCurta(l.data), l.conta?.nome, l.descricaoUsuario && `${lido ? 'na fatura' : 'no banco'}: ${l.descricao}`)}</p>`}
     <p class="explica">${explicar(l, e, hoje).frase}</p>${campoTexto('descricao', 'Descrição', l.titulo)}${l.emParcelas && html`<p class="suave pequeno">O nome vale para todas as parcelas desta compra.</p>`}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
     ${!manual && html`<label class="marcar"><input type="checkbox" id="d-sempre" name="sempre"> Usar sempre esta categoria para "${n.semParcela(l.descricao)}"</label>`}
     ${campoTexto('nota', 'Nota', l.nota ?? '', 500)}<label class="marcar"><input type="checkbox" id="d-ignorada" name="ignorada" ${l.ignorada ? html`checked` : ''}> Ignorar nas somas do mês</label>`, async (d) => {
     const corpo = { categoriaId: d.categoriaId, descricao: d.descricao.trim(), nota: d.nota.trim(), ignorada: Boolean(d.ignorada) };
     if (manual) { if (!n.dataValida(d.data)) throw new Error('Confira a data.'); Object.assign(corpo, { data: d.data, valor: exigirValor(d.valor, 'o valor') * Number(d.sinal) }); }
     // Sem mudança de categoria, continua valendo a automática (ou a regra), que pode melhorar numa próxima leitura.
-    else if (d.sempre || (d.categoriaId === l.categoria.id && !l.categoriaUsuario)) corpo.categoriaId = null;
+    else if (d.sempre) corpo.categoriaId = null;
+    if (!d.sempre && d.categoriaId === l.categoria.id) corpo.categoriaId = l.categoriaUsuario ?? (manual ? d.categoriaId : null);
     if (d.sempre) await chamar('POST', '/api/regras', { texto: n.semParcela(l.descricao).slice(0, 80), categoriaId: d.categoriaId });
     await enviar('PATCH', `lancamentos/${id}`, corpo, 'Lançamento salvo');
-  }, { excluir: manual && excluir('Excluir este lançamento?', `${l.titulo}, ${dinheiro(l.valor)}. ${SEM_VOLTA}`, () => enviar('DELETE', `lancamentos/${id}`, { proximas: false }, 'Lançamento excluído')) });
+  }, { excluir: (manual || lido) && excluir('Excluir este lançamento?', `${l.titulo}, ${dinheiro(l.valor)}. ${SEM_VOLTA}`, () => enviar('DELETE', `lancamentos/${id}`, { proximas: false }, 'Lançamento excluído')) });
   if (serie) { const b = document.createElement('button'); b.type = 'button'; b.className = 'botao perigo'; b.textContent = 'Excluir este e os próximos'; b.addEventListener('click', () => { dialogo.close(); confirmar('Excluir a série?', 'Este lançamento e todos os seguintes da mesma série serão excluídos.', 'Excluir', () => enviar('DELETE', `lancamentos/${id}`, { proximas: true }, 'Série excluída')); }); $('.acoes', dialogo).append(b); }
 }
 function novaConta(c) {
@@ -320,8 +327,7 @@ function editarMeta(m) {
     (d) => enviar(m ? 'PATCH' : 'POST', m ? `metas/${m.id}` : 'metas', { nome: d.nome, alvo: exigirValor(d.alvo, 'o valor da meta'), guardado: valorOpcional(d.guardado, 'o valor guardado') ?? 0, prazo: d.prazo || null }, 'Meta salva'), { excluir: m && excluir(`Excluir a meta ${m.nome}?`, SEM_VOLTA, () => enviar('DELETE', `metas/${m.id}`, {}, 'Meta excluída')) });
 }
 function editarPosicao(i) {
-  const classes = [['CRIPTO', 'Cripto'], ['STOCK', 'Ações'], ['REAL_ESTATE_FUND', 'Fundos imobiliários'], ['ETF', 'ETFs e BDRs'], ['TREASURY', 'Tesouro Direto'], ['CDB', 'Renda fixa bancária'], ['DEBENTURES', 'Crédito privado'], ['RETIREMENT', 'Previdência'], ['OUTROS', 'Outros']];
-  abrir(i ? 'Atualizar posição' : 'Adicionar posição', html`${campoTexto('nome', 'Nome', i?.nome)}<div class="par"><label>Classe<select id="d-subtipo" name="subtipo">${opcoes(classes, i?.subtipo)}</select></label>${campoTexto('instituicao', 'Onde está (opcional)', i?.instituicao ?? '', 60)}</div><div class="par">${campoValor('saldo', 'Valor hoje', i ? paraCampo(i.saldo) : '')}${campoValor('aplicado', 'Valor aplicado (opcional)', paraCampo(i?.aplicado))}</div><label>Vencimento (opcional)<input id="d-vencimento" type="date" name="vencimento" value="${i?.vencimento}"></label><p class="suave pequeno">Posições manuais não se atualizam sozinhas: volte aqui quando o valor mudar.</p>`,
+  abrir(i ? 'Atualizar posição' : 'Adicionar posição', html`${campoTexto('nome', 'Nome', i?.nome)}<div class="par"><label>Classe<select id="d-subtipo" name="subtipo">${opcoes(CLASSES_A_MAO, i?.subtipo)}</select></label>${campoTexto('instituicao', 'Onde está (opcional)', i?.instituicao ?? '', 60)}</div><div class="par">${campoValor('saldo', 'Valor hoje', i ? paraCampo(i.saldo) : '')}${campoValor('aplicado', 'Valor aplicado (opcional)', paraCampo(i?.aplicado))}</div><label>Vencimento (opcional)<input id="d-vencimento" type="date" name="vencimento" value="${i?.vencimento}"></label><p class="suave pequeno">Posições manuais não se atualizam sozinhas: volte aqui quando o valor mudar, ou leia um arquivo novo da corretora.</p>`,
     (d) => enviar(i ? 'PATCH' : 'POST', i ? `investimentos/${i.id}` : 'investimentos', { nome: d.nome, subtipo: d.subtipo, instituicao: d.instituicao, saldo: exigirValor(d.saldo, 'o valor de hoje', 0), aplicado: valorOpcional(d.aplicado, 'o valor aplicado'), vencimento: d.vencimento || null }, 'Posição salva'), { excluir: i && excluir(`Excluir ${i.nome}?`, SEM_VOLTA, () => enviar('DELETE', `investimentos/${i.id}`, {}, 'Posição excluída')) });
 }
 function editarBem(x) {
@@ -330,11 +336,93 @@ function editarBem(x) {
     (d) => enviar(x ? 'PATCH' : 'POST', x ? `bens/${x.id}` : 'bens', { tipo: d.tipo, nome: d.nome, valor: exigirValor(d.valor, 'o valor de hoje'), divida: valorOpcional(d.divida, 'quanto falta pagar') ?? 0 }, 'Bem salvo'), { excluir: x && excluir(`Excluir ${x.nome}?`, SEM_VOLTA, () => enviar('DELETE', `bens/${x.id}`, {}, 'Bem excluído')) });
 }
 
+/* ---------- leitura de arquivos: escolher, conferir e só então gravar ---------- */
+const TIPOS_DE_ARQUIVO = '.pdf,.ofx,.csv,.txt,.xlsx,application/pdf,text/csv,text/plain,application/x-ofx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const camposDoArquivo = html`<label>Arquivo<input id="d-arquivo" name="arquivo" type="file" accept="${TIPOS_DE_ARQUIVO}"></label><label>Senha do PDF (se tiver)<input id="d-senha" name="senha" type="password" autocomplete="off"></label>`;
+const NADA_SAI = html`<p class="suave pequeno">O arquivo é lido aqui mesmo: não sai ${aparelho ? 'do aparelho' : 'do seu navegador'} nem fica guardado. Antes de gravar, você confere tudo.</p>`;
+/** Uma linha da conferência: marcar, corrigir o valor e escolher a categoria ou a classe. */
+const linhaLida = (i, { nome, marcado, valor, opcoes: lista, rotulo, sub, porque }) => html`<li class="lida"><input type="checkbox" id="m-${i}" name="m-${i}" ${marcado && html`checked`} aria-label="Incluir ${nome}"><label class="nome" for="m-${i}">${nome}</label><input class="quanto" id="v-${i}" name="v-${i}" inputmode="decimal" autocomplete="off" value="${paraCampo(valor)}" aria-label="Valor de ${nome}">
+  <span class="sub">${sub}${porque && html` <span class="porque">${porque}</span>`}</span><select id="c-${i}" name="c-${i}" aria-label="${rotulo} de ${nome}">${lista}</select></li>`;
+/** Lê o que está marcado na tela. `estrito` reclama de valor ilegível; sem ele, serve para a soma que muda enquanto você digita. */
+const marcadas = (form, itens, estrito) => itens.map((x, i) => ({ x, i })).filter(({ i }) => form.elements[`m-${i}`].checked).map(({ x, i }) => {
+  const v = n.lerValor(form.elements[`v-${i}`].value); if (estrito && !v) throw new Error(`Confira o valor de "${x.descricao ?? x.nome}".`);
+  return { x, v: v ?? 0, escolha: form.elements[`c-${i}`].value };
+});
+
+function pedirFatura(contaId) {
+  const cartoes = e.contas.filter((c) => c.origem === 'manual' && c.tipo === 'CREDIT'), conectados = e.contas.some((c) => c.origem !== 'manual' && c.tipo === 'CREDIT' && c.ativa);
+  abrir('Ler fatura', html`<p class="suave pequeno">Para cartões que não conectam. O app lê as compras, sugere a categoria de cada uma e lança depois que você conferir.${conectados && ' As compras dos cartões conectados já chegam sozinhas: para conferir a fatura deles, use Suporte.'}</p>
+    ${cartoes.length > 0 && html`<label>Cartão<select id="d-cartao" name="contaId">${opcoes([...cartoes.map((c) => [c.id, c.nome]), ['', 'Outro cartão']], contaId)}</select></label>`}<div id="d-qual" ${cartoes.length > 0 && html`hidden`}>${campoTexto('nome', 'Nome do cartão', '', 60)}</div>${camposDoArquivo}${NADA_SAI}`, async (d) => {
+    if (!d.contaId && !d.nome.trim()) throw new Error('Dê um nome ao cartão.');
+    const lida = await lerFaturaDe(d.arquivo, { hoje, senha: d.senha }), mesmo = cartoes.find((c) => n.normalizar(c.nome) === n.normalizar(d.nome));
+    setTimeout(() => conferirFatura({ contaId: d.contaId || mesmo?.id || null, nome: d.nome.trim(), lida }));
+  }, { botao: 'Ler arquivo' });
+  $('#d-cartao')?.addEventListener('change', (ev) => { $('#d-qual').hidden = Boolean(ev.target.value); });
+}
+function conferirFatura({ contaId, nome, lida }) {
+  const cartao = contaId ? e.contas.find((c) => c.id === contaId).nome : nome, dele = e.faturas.filter((f) => contaId && f.contaId === contaId), doMes = (v) => dele.find((f) => v && n.mesDe(f.vencimento) === n.mesDe(v));
+  // Arquivo sem vencimento: se as compras já estão em uma fatura do app, é ela; senão, a seguinte à última.
+  const onde = sugerir(lida.itens, e, contaId, null).map((x) => x.noutra).filter(Boolean), mesma = dele.find((f) => onde.filter((id) => id === f.id).length > lida.itens.length / 2), ultima = dele.map((f) => f.vencimento).sort().at(-1);
+  const vencimento = lida.vencimento ?? mesma?.vencimento ?? (ultima ? n.somarMesesData(ultima, 1) : ''), atual = doMes(vencimento), regra = n.lerRegras(e.regras);
+  const itens = sugerir(lida.itens, e, contaId, atual?.id ?? null).sort((a, b) => (a.dataCompra < b.dataCompra ? 1 : a.dataCompra > b.dataCompra ? -1 : 0)), lojas = itens.map((x) => n.loja(x, { n: x.parcela ?? 0, de: x.parcelas ?? 0 }));
+  const outra = jaConectado(itens, e), porque = (x) => (x.pagamento ? 'pagamento de fatura, não é compra' : outra?.quais.has(x) ? `já está em ${outra.conta.nome}` : x.noutra ? `já está na fatura de ${mesLongo(dele.find((f) => f.id === x.noutra)?.vencimento ?? x.dataCompra)}` : x.futura ? 'parece ser da próxima fatura' : x.valor > 0 && 'estorno ou crédito');
+  abrir(`Conferir fatura, ${cartao}`, html`<p class="suave pequeno">Li ${itens.length} ${itens.length === 1 ? 'lançamento' : 'lançamentos'}. Nada foi gravado ainda.${!lida.vencimento && ' O arquivo não diz o vencimento: confira a data.'}</p>${outra && html`<p class="alerta pequeno">Parece a fatura de ${outra.conta.nome}, que já está conectado. ${outra.quais.size} destas compras já estão no app e, se você lançar de novo, contam em dobro. Para comparar, use Suporte.</p>`}
+    <div class="par">${campoValor('total', 'Total da fatura', lida.total ? paraCampo(lida.total) : '')}<label>Vencimento<input id="d-vencimento" type="date" name="vencimento" value="${vencimento}"></label></div>
+    <label class="marcar"><input type="checkbox" id="d-paga" name="paga" ${atual && atual.pago >= atual.total && html`checked`}> Já está paga</label>
+    <div class="soma" id="d-soma" role="status"></div><label class="marcar" id="d-falta" hidden><input type="checkbox" name="diferenca" checked> <span></span></label>
+    <ul class="lista">${itens.map((x, i) => linhaLida(i, { nome: x.descricao, marcado: !x.pagamento && !x.noutra && !x.futura && !outra?.quais.has(x), valor: -x.valor, opcoes: opcoesCategoria(x.categoria), rotulo: 'Categoria', sub: juntar(dataCurta(x.dataCompra), x.parcelas > 1 && `parcela ${x.parcela} de ${x.parcelas}`), porque: porque(x) }))}</ul>`, async (d, form) => {
+    if (!n.dataValida(d.vencimento)) throw new Error('Confira o vencimento.');
+    const total = exigirValor(d.total, 'o total da fatura'), linhas = marcadas(form, itens, true); if (!linhas.length) throw new Error('Marque pelo menos uma compra.');
+    const tarde = depoisDoVencimento(linhas.map((l) => l.x), d.vencimento); if (tarde) throw new Error(`"${tarde.descricao}" é de ${dataCurta(tarde.dataCompra)}, depois do vencimento. Confira a data, ou desmarque a compra.`);
+    const enviadas = linhas.map(({ x, v, escolha }) => ({ data: dataNaFatura(x, d.vencimento), dataCompra: x.dataCompra, descricao: x.descricao, valor: -v, parcela: x.parcela, parcelas: x.parcelas, auto: x.auto, categoriaId: escolha === (regra(x.descricao) ?? x.auto) ? null : escolha })), falta = total - somar(linhas);
+    if (falta > 0 && d.diferenca) enviadas.push({ data: enviadas.map((x) => x.data).sort().at(-1), dataCompra: null, descricao: DIFERENCA, valor: -falta, auto: 'outros', categoriaId: e.transacoes.find((t) => t.faturaId === doMes(d.vencimento)?.id && t.descricao === DIFERENCA)?.categoriaUsuario ?? null });
+    await enviar('POST', 'faturalida', { contaId, nome, vencimento: d.vencimento, total, paga: Boolean(d.paga), itens: enviadas }, `Fatura salva com ${enviadas.length} ${enviadas.length === 1 ? 'lançamento' : 'lançamentos'}`);
+  }, { botao: 'Lançar na fatura', longo: true });
+  const form = $('form', dialogo), DIFERENCA = 'Diferença da fatura', somar = (linhas) => n.soma(linhas.filter((l) => l.escolha !== 'pagamento-cartao'), (l) => l.v), mexidas = new Set(); let totalSeu = Boolean(lida.total), pagaSua = false, antes = atual?.id;
+  const refazer = () => {
+    const linhas = marcadas(form, itens), s = somar(linhas); if (!totalSeu) form.elements.total.value = s > 0 ? paraCampo(s) : '';
+    const total = n.lerValor(form.elements.total.value), falta = total ? total - s : 0, troca = doMes(form.elements.vencimento.value), lidas = troca && quantasLidas(troca.id), semNome = linhas.filter((l) => l.escolha === 'outros').length;
+    // Mudou o mês: "Já está paga" passa a mostrar como está a fatura daquele mês, se você não mexeu.
+    if (troca?.id !== antes) { antes = troca?.id; if (!pagaSua) form.elements.paga.checked = Boolean(troca && troca.pago >= troca.total); }
+    por($('#d-soma'), html`<p class="${falta < 0 && 'alerta'}">${linhas.length} de ${itens.length} marcados, somando <b>${dinheiro(s)}</b>${!total || !totalSeu ? '.' : falta === 0 ? ', igual ao total da fatura.' : falta < 0 ? `, ${dinheiro(-falta)} a mais que o total. Veja se algum não é desta fatura.` : `. Faltam ${dinheiro(falta)} para o total.`}</p>${semNome > 0 && html`<p class="suave">${semNome} sem categoria. Você pode escolher agora ou depois, no Extrato.</p>`}${lidas && html`<p class="suave">A fatura de ${mesLongo(troca.vencimento)} já tem ${lidas}. Eles serão trocados por estes, e os nomes e as notas que você deu continuam.</p>`}`);
+    $('#d-falta').hidden = !(falta > 0 && totalSeu); $('#d-falta span').textContent = `Lançar também os ${dinheiro(Math.max(0, falta))} que faltam, sem categoria. Se for saldo de uma fatura anterior, desmarque: ele já foi contado.`;
+  };
+  form.addEventListener('input', (ev) => {
+    if (ev.target.name === 'total') totalSeu = true; if (ev.target.name === 'paga') pagaSua = true;
+    const m = ev.target.name?.match(/^c-(\d+)$/);
+    // A categoria escolhida vale também para as outras compras da mesma loja, menos as que você já mudou.
+    if (m) { mexidas.add(m[1]); lojas.forEach((l, i) => { if (l && l === lojas[m[1]] && !mexidas.has(String(i)) && itens[i].valor < 0 === itens[m[1]].valor < 0) form.elements[`c-${i}`].value = ev.target.value; }); }
+    refazer();
+  });
+  refazer();
+}
+
+const pedirInvestimentos = () => abrir('Ler documento', html`<p class="suave pequeno">Para investimentos em bancos e corretoras que não conectam. Use o arquivo com a posição da carteira, em PDF, Excel ou CSV. O app reconhece cada investimento e a classe dele.</p>
+    <p class="suave pequeno">Tem mais de uma corretora? A Área do Investidor da B3 junta todas em um arquivo só: abra Extratos, depois Posição, e baixe em Excel.</p>${camposDoArquivo}${campoTexto('instituicao', 'Onde está (se o arquivo não disser)', '', 60)}${NADA_SAI}`, async (d) => {
+  const lido = await lerInvestimentos(d.arquivo, { hoje, senha: d.senha });
+  setTimeout(() => conferirInvestimentos(lido, d.instituicao.trim() || lido.instituicao));
+}, { botao: 'Ler arquivo' });
+function conferirInvestimentos(lido, onde) {
+  const { itens, ausentes } = cotejar(lido.posicoes, e, onde), tudo = n.soma(itens, (p) => p.saldo), maior = Math.max(0, ...lido.totais);
+  const porque = (p) => (p.conectada ? `já vem de ${p.conectada}, que está conectado` : p.repetida ? 'aparece duas vezes no arquivo' : p.emprestimo ? 'é empréstimo de ativos: veja se já não está na lista' : p.incerta && 'confira o valor: a linha tem mais de um');
+  abrir('Conferir investimentos', html`<p class="suave pequeno">Achei ${itens.length} ${itens.length === 1 ? 'investimento' : 'investimentos'}${onde && `, em ${onde}`}. Nada foi gravado ainda.</p>
+    <div class="soma" id="d-soma" role="status"></div>${lido.totais.includes(tudo) ? html`<p class="suave pequeno">Tudo o que foi lido soma ${dinheiro(tudo)}, igual a um total escrito no arquivo.</p>` : maior > tudo && html`<p class="alerta pequeno">O arquivo traz um total de ${dinheiro(maior)}, e o que li soma ${dinheiro(tudo)}. Veja se falta algum.</p>`}
+    ${lido.emDolar > 0 && html`<p class="suave pequeno">${lido.emDolar} em dólar ${lido.emDolar === 1 ? 'ficou' : 'ficaram'} de fora. Se quiser, adicione à mão pelo valor em reais.</p>`}
+    <ul class="lista">${itens.map((p, i) => linhaLida(i, { nome: p.atual?.nome ?? p.nome, marcado: !p.conectada && !p.repetida && !p.emprestimo, valor: p.saldo, opcoes: opcoes(CLASSES_A_MAO, CLASSES_A_MAO.some(([id]) => id === p.atual?.subtipo) ? p.atual.subtipo : p.subtipo), rotulo: 'Classe', sub: juntar(p.atual ? `atualiza, era ${dinheiro(p.atual.saldo)}` : 'novo', p.instituicao, p.vencimento && `vence em ${dataCurta(p.vencimento)}`), porque: porque(p) }))}</ul>
+    ${ausentes.length > 0 && html`<h3>Não vieram neste arquivo</h3><p class="suave pequeno">Estão no app, na mesma instituição. Se você vendeu ou resgatou, marque para excluir.</p><div>${ausentes.map((i, k) => html`<label class="marcar"><input type="checkbox" name="x-${k}"> <span>Excluir ${i.nome}, ${dinheiro(i.saldo)}</span></label>`)}</div>`}`, async (d, form) => {
+    const linhas = marcadas(form, itens, true), sair = ausentes.filter((_, k) => d[`x-${k}`]).map((i) => i.id); if (!linhas.length && !sair.length) throw new Error('Marque pelo menos um investimento.');
+    if (linhas.some((l) => l.v < 0)) throw new Error('O valor de um investimento não pode ser negativo.');
+    await enviar('POST', 'posicoes', { excluir: sair, itens: linhas.map(({ x, v, escolha }) => ({ id: x.atual?.id, nome: x.atual?.nome ?? x.nome, subtipo: escolha, instituicao: x.atual?.instituicao ?? x.instituicao, saldo: v, aplicado: x.aplicado ?? x.atual?.aplicado ?? null, vencimento: x.vencimento ?? x.atual?.vencimento ?? null })) }, 'Investimentos atualizados');
+  }, { botao: 'Salvar investimentos', longo: true });
+  const form = $('form', dialogo), refazer = () => { const l = marcadas(form, itens), novas = l.filter((x) => !x.x.atual).length; por($('#d-soma'), html`<p>${l.length} de ${itens.length} marcados, somando <b>${dinheiro(n.soma(l, (x) => x.v))}</b>${l.length > 0 && `: ${juntar(novas > 0 && `${novas} ${novas === 1 ? 'novo' : 'novos'}`, l.length > novas && `${l.length - novas} ${l.length - novas === 1 ? 'atualizado' : 'atualizados'}`)}`}.</p>`); };
+  form.addEventListener('input', refazer); refazer();
+}
+
 /* ---------- ações ---------- */
 const acoes = {
   'todas-as-perguntas': () => { ui.todas = true; desenharRespostas(); },
   'fechar-comparacao': () => { ui.arquivo = null; desenhar(); }, 'rever-conferidos': () => enviar('DELETE', 'conferidos', {}, 'Conferência refeita').catch((x) => avisar(x.message)),
-  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(), 'novo-bem': () => editarBem(), 'novo-cartao': novoCartao,
+  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(), 'novo-bem': () => editarBem(), 'novo-cartao': novoCartao, 'ler-fatura': () => pedirFatura(), 'ler-investimentos': pedirInvestimentos,
   'nova-regra': () => abrir('Nova regra', html`${campoTexto('texto', 'Quando a descrição contiver', '', 80)}<label>Usar a categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('')}</select></label>`, (d) => enviar('POST', 'regras', { texto: d.texto.trim(), categoriaId: d.categoriaId }, 'Regra salva')),
   'nova-categoria': () => abrir('Nova categoria', html`${campoTexto('nome', 'Nome', '', 40)}<div class="escolha" role="radiogroup" aria-label="Tipo"><label>Despesa<input type="radio" name="tipo" value="despesa" checked></label><label>Receita<input type="radio" name="tipo" value="receita"></label></div>`, (d) => enviar('POST', 'categorias', { nome: d.nome.trim(), tipo: d.tipo }, 'Categoria criada')),
   'mostrar-mais': () => { ui.limite += 150; desenharExtrato(); },
@@ -386,6 +474,8 @@ app.addEventListener('click', (ev) => {
   else if (d.cartao) editarCartao(e.contas.find((c) => c.id === d.cartao));
   else if (d.fatura) editarFatura(e.faturas.find((f) => f.id === d.fatura));
   else if (d.novaFatura) editarFatura(null, d.novaFatura);
+  else if (d.lerFatura) pedirFatura(d.lerFatura);
+  else if (d.compras) { ui.filtro = { busca: '', conta: d.compras, categoria: '', natureza: '', periodo: 'ano' }; location.hash = 'extrato'; }
   else if (d.abertos) { ui.abertos = d.abertos; desenhar(); }
   else if (d.certo) enviar('POST', 'conferidos', { chave: d.certo }, 'Marcado como certo').catch((x) => avisar(x.message));
   else if (d.paguei) confirmar('Dar esta fatura como paga?', 'Ela sai do aviso e do total a pagar. O app não achou o pagamento nas contas conectadas; se ele aparecer depois, nada conta em dobro.', 'Já paguei', () => enviar('POST', 'conferidos', { chave: `paga:${d.paguei}` }, 'Fatura marcada como paga'));
