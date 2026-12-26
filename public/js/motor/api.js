@@ -1,8 +1,8 @@
 // Rotas e validação. O servidor chega aqui por HTTP; no iPhone, a própria tela chama direto.
 import { CATEGORIAS } from '../categorias.js';
-import { TIPOS_DE_BEM, dataValida, nomesDaCompra } from '../nucleo.js';
+import { TIPOS_DE_BEM, conexoesRepetidas, dataValida, nomesDaCompra, normalizar } from '../nucleo.js';
 import { explicarErro } from './conversao.js';
-import { contasComSaldo, quitarManuais, registrarDia, sincronizar } from './sincronia.js';
+import { contasComSaldo, juntarConexoes, manterPagas, quitarManuais, registrarDia, sincronizar, soltarFatura } from './sincronia.js';
 
 const randomUUID = () => globalThis.crypto.randomUUID();
 export class ErroHttp extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -41,13 +41,13 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     const c = credenciais();
     return {
       contas: contasComSaldo(b, hoje()),
-      transacoes: b.todos('SELECT id, contaId, origem, data, descricao, valor, moeda, status, categoriaAuto, pareada, parcela, parcelas, dataCompra, serie, categoriaUsuario, descricaoUsuario, nota, ignorada FROM transacoes'),
+      transacoes: b.todos('SELECT id, contaId, origem, data, descricao, valor, moeda, status, categoriaAuto, pareada, parcela, parcelas, dataCompra, serie, categoriaUsuario, descricaoUsuario, nota, ignorada FROM transacoes WHERE sumiuEm IS NULL'),
       faturas: b.todos('SELECT id, contaId, vencimento, fechamento, total, minimo, pago FROM faturas'),
       investimentos: b.todos('SELECT * FROM investimentos ORDER BY saldo DESC'),
       bens: b.todos('SELECT * FROM bens ORDER BY valor - divida DESC, nome'),
       orcamentos: b.todos('SELECT * FROM orcamentos'), metas: b.todos('SELECT * FROM metas ORDER BY prazo IS NULL, prazo, nome'),
       regras: b.todos('SELECT * FROM regras ORDER BY texto'), categorias: b.todos('SELECT * FROM categorias ORDER BY nome'),
-      historico: b.todos('SELECT * FROM historico ORDER BY data'), conexoes: b.todos('SELECT * FROM conexoes ORDER BY instituicao'),
+      historico: b.todos('SELECT * FROM historico ORDER BY data'), conexoes: b.todos('SELECT rowid AS ordem, * FROM conexoes ORDER BY instituicao, rowid'),
       pluggy: { configurado: Boolean(c), origem: c?.origem ?? null, final: c ? c.clientId.slice(-4) : null }, sincronizando: Boolean(emCurso), conferidos: conferidos(),
     };
   }
@@ -74,6 +74,8 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
   };
   const meta = (d) => ({ nome: texto(d.nome, 'o nome', 60), alvo: inteiro(d.alvo, 'o valor da meta', 1), guardado: inteiro(d.guardado ?? 0, 'o valor guardado', 0), prazo: diaOpcional(d.prazo, 'o prazo') });
 
+  const MANUAL = "AND contaId IN (SELECT id FROM contas WHERE origem = 'manual')";
+
   const rotas = {
     'GET /api/estado': estado,
     'POST /api/sincronizar': async () => ((await rodarSincronia()) ? {} : recusar('Cole primeiro as credenciais da Pluggy.')),
@@ -85,6 +87,7 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
         const l = lancamento(i), parcelado = i.parcelas != null;
         b.gravar('transacoes', { ...l, id: `m-${randomUUID()}`, origem: 'manual', dataOrigem: l.data, categoriaAuto: 'outros', serie, parcela: parcelado ? inteiro(i.parcela, 'a parcela', 1, 120) : null, parcelas: parcelado ? inteiro(i.parcelas, 'as parcelas', 1, 120) : null });
       }));
+      quitarManuais(b, hoje());
     },
     'PATCH /api/lancamentos/:id': (d, id) => {
       const t = existe('transacoes', id);
@@ -92,21 +95,23 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       if (t.origem === 'manual') Object.assign(novo, lancamento({ ...d, contaId: t.contaId }), { dataOrigem: d.data });
       else { const desc = opcional(d.descricao, 'a descrição', 500); novo.descricaoUsuario = desc === t.descricao ? null : desc; }
       const cols = Object.keys(novo), manual = t.origem === 'manual';
-      const irmas = nomesDaCompra(b.todos('SELECT * FROM transacoes WHERE contaId = ?', t.contaId), id, manual ? novo.descricao : novo.descricaoUsuario);
+      const irmas = nomesDaCompra(b.todos('SELECT * FROM transacoes WHERE contaId = ? AND sumiuEm IS NULL', t.contaId), id, manual ? novo.descricao : novo.descricaoUsuario);
       b.transacao(() => {
         b.executar(`UPDATE transacoes SET ${cols.map((c) => `${c} = ?`)} WHERE id = ?`, ...cols.map((c) => novo[c]), id);
         for (const x of irmas) b.executar(`UPDATE transacoes SET ${manual ? 'descricao' : 'descricaoUsuario'} = ? WHERE id = ?`, !manual && x.nome === x.descricao ? null : x.nome, x.id);
+        quitarManuais(b, hoje());
       });
     },
     'DELETE /api/lancamentos/:id': (d, id) => {
       const t = existe('transacoes', id, "AND origem = 'manual'");
       if (d.proximas && t.serie) b.executar('DELETE FROM transacoes WHERE serie = ? AND data >= ?', t.serie, t.data);
       else b.executar('DELETE FROM transacoes WHERE id = ?', id);
+      quitarManuais(b, hoje());
     },
 
     'POST /api/contas': (d) => b.gravar('contas', { id: `c-${randomUUID()}`, origem: 'manual', tipo: 'BANK', nome: texto(d.nome, 'o nome', 60), saldo: inteiro(d.saldoInicial ?? 0, 'o saldo inicial') }),
     'PATCH /api/contas/:id': (d, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'"); b.executar('UPDATE contas SET nome = ?, saldo = ? WHERE id = ?', texto(d.nome, 'o nome', 60), inteiro(d.saldoInicial ?? 0, 'o saldo inicial'), id); },
-    'DELETE /api/contas/:id': (_, id) => { existe('contas', id, "AND origem = 'manual'"); b.executar('DELETE FROM contas WHERE id = ?', id); },
+    'DELETE /api/contas/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'BANK'"); b.transacao(() => { manterPagas(b, [id]); b.executar('DELETE FROM contas WHERE id = ?', id); }); },
 
     'POST /api/cartoes': (d) => b.transacao(() => {
       const id = `k-${randomUUID()}`;
@@ -114,10 +119,17 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, id) }); quitarManuais(b, hoje());
     }),
     'PATCH /api/cartoes/:id': (d, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.executar('UPDATE contas SET nome = ? WHERE id = ?', texto(d.nome, 'o nome', 60), id); },
-    'DELETE /api/cartoes/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.executar('DELETE FROM contas WHERE id = ?', id); },
+    'DELETE /api/cartoes/:id': (_, id) => { existe('contas', id, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.transacao(() => { for (const f of b.todos('SELECT * FROM faturas WHERE contaId = ?', id)) soltarFatura(b, f); b.executar('DELETE FROM contas WHERE id = ?', id); quitarManuais(b, hoje()); }); },
     'POST /api/faturas': (d) => { const c = existe('contas', d.contaId, "AND origem = 'manual' AND tipo = 'CREDIT'"); b.gravar('faturas', { id: `f-${randomUUID()}`, ...fatura(d, c.id) }); quitarManuais(b, hoje()); },
-    'PATCH /api/faturas/:id': (d, id) => { const f = existe('faturas', id, "AND contaId IN (SELECT id FROM contas WHERE origem = 'manual')"); b.gravar('faturas', { id, ...fatura(d, f.contaId, id) }); quitarManuais(b, hoje()); },
-    'DELETE /api/faturas/:id': (_, id) => { existe('faturas', id, "AND contaId IN (SELECT id FROM contas WHERE origem = 'manual')"); b.executar('DELETE FROM faturas WHERE id = ?', id); },
+    'PATCH /api/faturas/:id': (d, id) => b.transacao(() => {
+      quitarManuais(b, hoje());
+      const f = existe('faturas', id, MANUAL), nova = fatura(d, f.contaId, id), elo = JSON.parse(f.pagamentos)[0];
+      // Desmarcou "Já está paga": o débito que o app tinha achado não é o desta fatura, e ele não tenta de novo com o mesmo.
+      const recusado = d.paga ? null : elo?.id ?? f.recusado;
+      if (elo && d.paga && nova.total === f.total) nova.pagamentos = f.pagamentos; else soltarFatura(b, f);
+      b.gravar('faturas', { id, ...nova, recusado }); quitarManuais(b, hoje());
+    }),
+    'DELETE /api/faturas/:id': (_, id) => b.transacao(() => { soltarFatura(b, existe('faturas', id, MANUAL)); b.executar('DELETE FROM faturas WHERE id = ?', id); quitarManuais(b, hoje()); }),
 
     'PUT /api/orcamentos/:id': (d, id) => {
       const limite = inteiro(d.limite, 'o limite', 0);
@@ -139,20 +151,23 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
     'DELETE /api/bens/:id': (_, id) => { existe('bens', id); b.executar('DELETE FROM bens WHERE id = ?', id); },
 
     'POST /api/conferidos': (d) => b.ajustar('conferidos', JSON.stringify([...new Set([...conferidos(), texto(d.chave, 'a conferência', 400)])].slice(-1000))),
-    'DELETE /api/conferidos': () => b.ajustar('conferidos', '[]'),
+    // Rever as suspeitas não desfaz as faturas que você deu como pagas.
+    'DELETE /api/conferidos': () => b.ajustar('conferidos', JSON.stringify(conferidos().filter((c) => c.startsWith('paga:')))),
 
     'POST /api/regras': (d) => {
       const t = texto(d.texto, 'o texto da regra', 80);
       if (t.length < 3) recusar('Use pelo menos 3 letras na regra.');
-      b.executar('DELETE FROM regras WHERE lower(texto) = lower(?)', t);
-      b.gravar('regras', { id: randomUUID(), texto: t, categoriaId: categoria(d.categoriaId) });
+      const categoriaId = categoria(d.categoriaId);
+      for (const r of b.todos('SELECT * FROM regras')) if (normalizar(r.texto) === normalizar(t)) b.executar('DELETE FROM regras WHERE id = ?', r.id);
+      b.gravar('regras', { id: randomUUID(), texto: t, categoriaId }); quitarManuais(b, hoje());
     },
-    'DELETE /api/regras/:id': (_, id) => b.executar('DELETE FROM regras WHERE id = ?', id),
+    'DELETE /api/regras/:id': (_, id) => { b.executar('DELETE FROM regras WHERE id = ?', id); quitarManuais(b, hoje()); },
 
     'POST /api/categorias': (d) => b.gravar('categorias', { id: `u-${randomUUID()}`, nome: texto(d.nome, 'o nome', 40), tipo: ['despesa', 'receita'].includes(d.tipo) ? d.tipo : recusar('Escolha despesa ou receita.') }),
     'DELETE /api/categorias/:id': (_, id) => b.transacao(() => {
       b.executar('UPDATE transacoes SET categoriaUsuario = NULL WHERE categoriaUsuario = ?', id);
       b.executar('DELETE FROM regras WHERE categoriaId = ?', id); b.executar('DELETE FROM orcamentos WHERE categoriaId = ?', id); b.executar('DELETE FROM categorias WHERE id = ?', id);
+      quitarManuais(b, hoje());
     }),
 
     'PUT /api/pluggy': async (d) => {
@@ -173,11 +188,18 @@ export function criarApi({ b, criarCliente, ambiente = {}, hoje }) {
       if (emCurso) await emCurso;
       await rodarSincronia();
     },
-    'DELETE /api/conexoes/:id': (_, id) => { existe('conexoes', id); b.executar('DELETE FROM conexoes WHERE id = ?', id); },
+    // O mesmo banco conectado de novo: a conexão nova recebe o histórico da antiga, que sai.
+    'POST /api/juntar': (d) => {
+      const caso = conexoesRepetidas(estado()).find((c) => c.antiga.id === d.antiga && c.nova.id === d.nova) ?? recusar('Estas duas conexões não trazem a mesma conta.', 409);
+      b.transacao(() => juntarConexoes(b, d.antiga, d.nova, caso.pares, hoje()));
+    },
+    'DELETE /api/conexoes/:id': (_, id) => { existe('conexoes', id); b.transacao(() => { manterPagas(b, b.todos('SELECT id FROM contas WHERE conexaoId = ?', id).map((c) => c.id)); b.executar('DELETE FROM conexoes WHERE id = ?', id); }); },
   };
 
   return {
     rodarSincronia,
+    /** Espera a busca em curso, se houver, dando certo ou não. */
+    sossegar: () => Promise.resolve(emCurso).catch(() => {}),
     async atender(metodo, caminho, corpo) {
       const direta = rotas[`${metodo} ${caminho}`];
       if (direta) return (await direta(corpo)) ?? {};

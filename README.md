@@ -30,11 +30,15 @@ O caminho é o [Pluggy Passport](https://passport.pluggy.ai) (antigo Meu Pluggy)
 - **Não é em tempo real.** A Pluggy lê os bancos cerca de uma vez por dia. O AbFi consulta a Pluggy a cada 6 horas e no botão "Buscar dados novos".
 - **Só leitura.** O app não paga, não transfere e não investe.
 - **"Entrou", "Saiu" e "Resultado" seguem o dinheiro na conta.** A compra no cartão só pesa quando a fatura é paga. Logo abaixo, o app mostra as compras no cartão do mês e o resultado pelo que você gastou, na conta e no cartão, sem a fatura paga, cujas compras já contaram.
-- **Categorias e limites contam pela data da compra**, inclusive no cartão, e as parcelas, no mês de cada uma. O pagamento da fatura não soma ali, porque as compras já somaram. Sem nenhum cartão conectado, o pagamento soma. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
+- **Categorias e limites contam pela data da compra**, inclusive no cartão, e as parcelas, no mês de cada uma. O pagamento da fatura não soma ali, porque as compras já somaram. Sem nenhum cartão conectado, o pagamento soma. Quando duas regras de categoria servem, vale a de texto mais longo. Se você tem um cartão conectado e outro não, mude a categoria do pagamento do segundo para "Fatura de cartão não conectado".
 - **Aplicações, resgates e transferências entre suas contas** ficam fora de "Entrou" e "Saiu".
 - **Renomear uma parcela renomeia a compra inteira**, inclusive as parcelas que ainda vão chegar do banco. A categoria e a nota continuam individuais.
 - **"Fatura em aberto" é uma estimativa**: soma as compras feitas depois do último fechamento informado pelo banco.
-- **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento, também nas categorias: o app procura na conta um débito de mesmo valor e o marca como "Fatura de cartão não conectado".
+- **Cartão que não conecta** pode ser cadastrado à mão em Cartões, com o valor de cada fatura. Ela entra no total das faturas e, até ser paga, diminui o patrimônio. O gasto conta pelo pagamento, também nas categorias: o app procura na conta um Pix, boleto ou débito de cartão de mesmo valor e o marca como "Fatura de cartão não conectado". Um valor redondo, ou uma compra em loja, só conta como pagamento se você mudar a categoria dele.
+- **O que tem data futura é "previsto"** e fica fora das somas, no Resumo, no Extrato e na planilha.
+- **O valor igual não basta para um pagamento de fatura ser reconhecido.** O texto, a categoria do banco ou a própria fatura precisa indicar. Na dúvida, o app pergunta na Conferência.
+- **Lançamento que some do banco** sai das telas, mas fica guardado por 60 dias, com as suas edições, caso volte. Se o banco mandar uma lista incompleta, nada sai.
+- **O mesmo banco conectado duas vezes** é avisado, e em Conexões dá para juntar as duas conexões sem perder o histórico.
 - **Suporte** explica como cada lançamento conta, aponta suspeitas (fatura somada nas categorias, cobranças iguais, transferência entre suas contas) e compara o extrato ou a fatura em PDF, OFX ou CSV com os lançamentos. As respostas são prontas, sem inteligência artificial, e o arquivo é lido no próprio aparelho, sem ser guardado. A leitura de PDF varia com o banco: confira a soma lida com o total da fatura.
 - **Investimentos** mostram o saldo e o resultado que a instituição informa. Cada uma calcula o resultado de um jeito. Não use para declarar imposto.
 - **Imóveis, veículos e outros bens** você cadastra em Bens, no Resumo, e atualiza quando o valor mudar. Se houver financiamento, só a parte já paga entra no patrimônio. Incluir ou reavaliar um bem também move a linha de evolução.
@@ -57,6 +61,7 @@ O que muda em relação ao computador:
 - **Não há como recuperar a senha.** Guarde-a no app Senhas.
 - **Apagar o app da Tela de Início apaga os dados.** Faça backup em Conexões, de preferência todo mês, e salve no app Arquivos. O arquivo também é criptografado.
 - **A busca de dados acontece quando o app abre**, se a última leitura tiver mais de 6 horas. A linha de patrimônio ganha um ponto em cada dia em que você abre o app.
+- **O app se bloqueia depois de 5 minutos em segundo plano.** O que estava sendo preenchido volta depois da senha.
 - **O iPhone e o computador não se sincronizam.** Escolha um deles como principal.
 - **Proteja a conta da hospedagem** com verificação em duas etapas: quem controla o endereço controla o código do app.
 
@@ -85,7 +90,7 @@ O próximo acesso pede uma senha nova, e os dados continuam lá.
 | `public/js/categorias.js` | categorias do app e correspondência com as da Pluggy |
 | `public/js/app.js` | telas e formulários |
 | `public/js/motor/conversao.js` | conversão dos dados da Pluggy (sinais, datas, moeda) |
-| `public/js/motor/sincronia.js` | leitura, gravação e pareamento de pagamento de fatura |
+| `public/js/motor/sincronia.js` | leitura, gravação, pareamento de pagamento de fatura e junção de conexões repetidas |
 | `public/js/motor/api.js` | rotas e validação, iguais no computador e no iPhone |
 | `public/js/motor/aparelho.js`, `cofre.js`, `sqlite.js`, `cliente.js` | só iPhone: sessão, criptografia, banco e acesso à Pluggy |
 | `server/` | só computador: servidor HTTP, senha e arquivo do banco |

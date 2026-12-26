@@ -109,12 +109,15 @@ test('cartão cadastrado à mão: fatura vira dívida, acha o pagamento e conta 
   assert.equal((await chamar('POST', '/api/lancamentos', { itens: [{ contaId: k.id, data: HOJE, valor: -100, descricao: 'x', categoriaId: 'outros' }] })).status, 404);
   assert.equal((await chamar('POST', '/api/faturas', { contaId: k.id, total: 1, vencimento: '2026-12-02' })).status, 400);
   assert.equal((await chamar('PATCH', '/api/faturas/f1', { total: 1, vencimento: '2026-12-02' })).status, 404); assert.equal((await chamar('DELETE', '/api/cartoes/cartao')).status, 404);
-  // O débito de R$ 120,10 da conta é igual a uma fatura: ela fica paga, e o débito passa a contar como cartão não conectado.
+  // O débito de R$ 120,10 é a conta de luz. O valor igual não basta para ele virar pagamento: é preciso você dizer que é.
   assert.equal((await chamar('PATCH', `/api/faturas/${f.id}`, { total: 12010, vencimento: '2026-12-15', paga: false })).status, 200);
+  e = await estado(); assert.deepEqual([e.faturas.find((x) => x.contaId === k.id).pago, e.lancamentos.find((l) => l.id === 'luz').categoria.id], [0, 'moradia']);
+  await chamar('PATCH', '/api/lancamentos/luz', { categoriaId: 'cartao-externo', descricao: 'luz', nota: '', ignorada: false });
   e = await estado(); f = e.faturas.find((x) => x.contaId === k.id); const luz = e.lancamentos.find((l) => l.id === 'luz');
   assert.deepEqual([f.pago, luz.categoria.id, luz.contabiliza, e.contas.find((c) => c.id === k.id).saldo], [12010, 'cartao-externo', true, 0]);
   await chamar('POST', '/api/sincronizar'); e = await estado();
   assert.equal(e.lancamentos.find((l) => l.id === 'luz').categoria.id, 'cartao-externo'); assert.equal(e.lancamentos.find((l) => l.id === 'pagou-fatura').categoria.id, 'pagamento-cartao');
+  await chamar('PATCH', '/api/lancamentos/luz', { categoriaId: null, descricao: 'luz', nota: '', ignorada: false });
   await chamar('DELETE', `/api/cartoes/${k.id}`); await chamar('POST', '/api/sincronizar'); e = await estado();
   assert.equal(e.faturas.some((x) => x.contaId === k.id), false); assert.notEqual(e.lancamentos.find((l) => l.id === 'luz').categoria.id, 'cartao-externo'); assert.equal(e.historico.at(-1).cartoes, saldoAntes);
 });

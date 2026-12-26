@@ -13,11 +13,14 @@ export async function fechar({ chave, sal, voltas }, bytes) {
   const iv = sorteio(12);
   return { versao: 1, sal, voltas, iv, dados: new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: MARCA }, chave, bytes)) };
 }
+const decifrar = async (cofre, chave) => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: cofre.iv, additionalData: MARCA }, chave, cofre.dados));
+/** Abre de novo um cofre com a chave que já está na memória. */
+export const reabrir = (cofre, segredo) => decifrar(cofre, segredo.chave);
 /** Devolve a chave e os dados, ou null se a senha não abre este cofre. */
 export async function abrir(cofre, senha) {
   const segredo = await derivar(senha, cofre.sal, cofre.voltas);
   try {
-    return { segredo, bytes: new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: cofre.iv, additionalData: MARCA }, segredo.chave, cofre.dados)) };
+    return { segredo, bytes: await decifrar(cofre, segredo.chave) };
   } catch { return null; }
 }
 
