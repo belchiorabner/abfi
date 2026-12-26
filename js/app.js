@@ -1,6 +1,8 @@
 import { aparelho, atualizarSePreciso, chamar, demo, entregar } from './armazem.js';
+import { comparar, lerDocumento } from './documento.js';
 import { barras, linha } from './graficos.js';
 import * as n from './nucleo.js';
+import { composicaoDoMes, conferir, explicar, PERGUNTAS, procurar } from './suporte.js';
 import { comSinal, dataCurta, diaMes, diaSemana, dinheiro, html, inicial, mesLongo, nomeDoMes, paraCampo, por, porcento } from './tela.js';
 
 const $ = (s, em = document) => em.querySelector(s);
@@ -8,10 +10,10 @@ const app = $('#app'), dialogo = $('#dialogo');
 const MENU = [
   ['resumo', 'Resumo', 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'], ['extrato', 'Extrato', 'M4 6h16M4 12h16M4 18h10'],
   ['cartoes', 'Cartões', 'M3 5h18v14H3zM3 10h18'], ['planejamento', 'Planejar', 'M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8'],
-  ['investimentos', 'Investir', 'M3 18l6-7 4 4 8-10M15 5h6v6'], ['conexoes', 'Conexões', 'M9 7V3M15 7V3M6 7h12v5a6 6 0 0 1-12 0zM12 18v3'],
+  ['investimentos', 'Investir', 'M3 18l6-7 4 4 8-10M15 5h6v6'], ['suporte', 'Suporte', 'M4 4h16v12H11l-5 4v-4H4zM9.8 8.2a2.2 2.2 0 1 1 2.2 2.6v.7M12 13.4v.1'], ['conexoes', 'Conexões', 'M9 7V3M15 7V3M6 7h12v5a6 6 0 0 1-12 0zM12 18v3'],
 ];
 let e = null, hoje = n.dataLocal(), rota = 'resumo';
-const ui = { mes: n.mesDe(hoje), limite: 150, filtro: { busca: '', conta: '', categoria: '', natureza: '', periodo: 'mes' } };
+const ui = { mes: n.mesDe(hoje), limite: 150, filtro: { busca: '', conta: '', categoria: '', natureza: '', periodo: 'mes' }, duvida: '', arquivo: null };
 
 /* ---------- peças ---------- */
 // O ábaco da marca. Aqui ele é de uma cor só: dentro do app, vermelho quer dizer que algo pede atenção.
@@ -45,6 +47,8 @@ const telas = {
   resumo() {
     const p = n.patrimonio(e.contas, e.investimentos, e.bens), mes = n.resumoDoMes(e.lancamentos, ui.mes, hoje), serie = n.serieMensal(e.lancamentos, ui.mes, 6, hoje);
     const categorias = n.despesasPorCategoria(e.lancamentos, ui.mes, hoje), maior = Math.max(1, ...categorias.map((c) => c.total)), avisos = n.avisos(e, hoje, dinheiro, dataCurta);
+    const dobro = conferir(e, hoje).filter((g) => ['fatura', 'repetido', 'manual'].includes(g.tipo)).reduce((s, g) => s + g.casos.length, 0);
+    if (dobro) avisos.push({ critico: false, texto: `${dobro} ${dobro === 1 ? 'possível cobrança em dobro' : 'possíveis cobranças em dobro'} para conferir`, rota: 'suporte' });
     const historico = e.historico.map((h) => ({ data: h.data, valor: h.contas + h.investimentos + h.bens - h.cartoes })), contas = e.contas.filter((c) => c.ativa && c.tipo === 'BANK');
     const futuro = [mes.previsto.entrou && `${dinheiro(mes.previsto.entrou)} a entrar`, mes.previsto.saiu && `${dinheiro(mes.previsto.saiu)} a sair`].filter(Boolean).join(' e ');
     return {
@@ -69,7 +73,7 @@ const telas = {
       corpo: html`${cabecalho('Extrato', navMes(), html`<button class="botao cheio" data-acao="novo-lancamento">Novo lançamento</button>`)}
       <section class="faixa"><div class="filtros"><label>Buscar<input id="f-busca" type="search" value="${f.busca}" placeholder="Descrição, nota ou valor"></label>
         <label>Período<select id="f-periodo">${opcoes([['mes', 'Mês escolhido'], ['ano', 'Últimos 12 meses'], ['tudo', 'Tudo']], f.periodo)}</select></label>
-        <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
+        <label>Conta<select id="f-conta">${opcoes([['', 'Todas'], ...e.contas.filter((c) => !(c.origem === 'manual' && c.tipo === 'CREDIT')).map((c) => [c.id, juntar(c.nome, c.final)])], f.conta)}</select></label>
         <label>Categoria<select id="f-categoria"><option value="">Todas</option>${opcoesCategoria(f.categoria)}</select></label>
         <label>Tipo<select id="f-natureza">${opcoes([['', 'Todos'], ['despesa', 'Despesas'], ['receita', 'Receitas'], ['neutro', 'Fora das somas']], f.natureza)}</select></label></div></section>
       <section class="faixa" id="extrato"></section>`,
@@ -78,8 +82,9 @@ const telas = {
   },
 
   cartoes() {
-    const cartoes = e.contas.filter((c) => c.ativa && c.tipo === 'CREDIT').map((c) => n.resumoDoCartao(c, e, hoje));
-    return { corpo: html`${cabecalho('Cartões')}${cartoes.length ? cartoes.map((r) => {
+    const cartoes = e.contas.filter((c) => c.ativa && c.tipo === 'CREDIT').map((c) => n.resumoDoCartao(c, e, hoje)).sort((a, b) => a.manual - b.manual);
+    return { corpo: html`${cabecalho('Cartões', html`<button class="botao cheio" data-acao="novo-cartao">Adicionar cartão</button>`)}${cartoes.length ? html`${todasAsFaturas()}${cartoes.map((r) => {
+      if (r.manual) return cartaoManual(r);
       const c = r.conta, usado = c.limite && c.limiteDisponivel != null ? c.limite - c.limiteDisponivel : null, maior = Math.max(1, ...r.faturas.map((f) => f.total)), perto = r.vencimento && !r.paga && n.diasEntre(hoje, r.vencimento) <= 7;
       return html`<section class="faixa"><div class="topo"><h2>${c.nome}</h2><span class="suave">${juntar(c.instituicao, c.final && `final ${c.final}`)}</span></div>
         <dl class="trio"><div><dt>Fatura em aberto, estimada</dt><dd>${r.emAberto == null ? 'Sem data de fechamento' : dinheiro(r.emAberto)}</dd></div>
@@ -88,7 +93,7 @@ const telas = {
         ${usado != null && html`<div class="${usado > c.limite * 0.9 ? 'estourou' : ''}">${barra(usado / c.limite)}<p class="suave pequeno" style="margin:8px 0 30px">${dinheiro(usado)} usados de ${dinheiro(c.limite)}. Inclui parcelas que ainda não venceram.</p></div>`}
         <div class="duas"><div><h3 class="topo">Faturas fechadas</h3>${r.faturas.length ? html`<ul class="rank">${r.faturas.slice(0, 8).map((f) => html`<li><div class="rotulo"><span>${inicial(mesLongo(f.vencimento))}</span><span>${dinheiro(f.total)}</span></div>${barra(f.total / maior)}</li>`)}</ul>` : html`<p class="vazio">O banco ainda não informou faturas fechadas.</p>`}</div>
           <div><h3 class="topo">Parcelas em andamento</h3>${r.parcelamentos.length ? html`<ul class="lista">${r.parcelamentos.map((p) => html`<li><div class="item"><span class="nome">${p.nome}</span><span class="valor">${dinheiro(p.restante)}</span><span class="sub">parcela ${p.parcela} de ${p.parcelas}, ${dinheiro(p.valor)} por mês</span><span class="sub">até ${mesLongo(p.termina)}</span></div></li>`)}</ul>` : html`<p class="vazio">Nenhuma compra parcelada em aberto.</p>`}</div></div></section>`;
-    }) : html`<section class="faixa"><div class="vazio">Nenhum cartão por aqui. Os cartões chegam junto com o banco conectado.<br><a class="botao" href="#conexoes">Conectar banco</a></div></section>`}` };
+    })}` : html`<section class="faixa"><div class="vazio">Nenhum cartão por aqui. Os cartões chegam junto com o banco conectado. Se o seu banco não conecta, toque em Adicionar cartão e informe o valor da fatura.<br><a class="botao" href="#conexoes">Conectar banco</a></div></section>`}` };
   },
 
   planejamento() {
@@ -114,6 +119,22 @@ const telas = {
         <p class="suave pequeno" style="margin-top:14px;max-width:72ch">Nas posições conectadas, o saldo e o resultado são os que a instituição informa, e o cálculo do resultado varia entre elas. Confira o informe oficial antes de usar em imposto.</p></section>`
       : html`<section class="faixa"><div class="vazio">Os investimentos chegam com o banco ou a corretora conectada. O que fica fora do Open Finance, como cripto, você adiciona à mão. Imóveis e veículos ficam em Bens, no Resumo.<br><a class="botao" href="#conexoes">Conectar instituição</a></div></section>`}`,
       depois() { if (temHistorico && lista.length) linha($('#g-investimentos'), historico, 'Investimentos'); },
+    };
+  },
+
+  suporte() {
+    const grupos = conferir(e, hoje), casos = grupos.reduce((s, g) => s + g.casos.length, 0), contas = e.contas.filter((c) => c.origem !== 'manual' && c.ativa && c.moeda === 'BRL'), comparaveis = contas.length ? contas : e.contas.filter((c) => c.tipo === 'BANK');
+    return {
+      corpo: html`${cabecalho('Suporte')}
+      <section class="faixa"><h2 class="topo">Tire uma dúvida</h2><label class="estreito">Escreva a dúvida, um valor ou o nome de um lançamento<input id="s-duvida" type="search" value="${ui.duvida}" placeholder="Exemplo: fatura em dobro" autocomplete="off" enterkeyhint="search"></label><div id="respostas"></div>
+        <p class="suave pequeno texto" style="margin-top:16px">As respostas são prontas e usam os seus lançamentos. Nada do que você escreve ou abre aqui sai ${aparelho ? 'do aparelho' : 'do seu navegador'}.</p></section>
+      <section class="faixa"><div class="topo"><h2>Conferência</h2>${e.conferidos.length > 0 && html`<button class="elo" data-acao="rever-conferidos">Rever os que marquei como certos</button>`}</div>
+        ${casos ? html`<p class="suave texto">O app comparou os últimos 12 meses e achou ${casos} ${casos === 1 ? 'caso' : 'casos'} para você olhar. São suspeitas, não erros confirmados.</p>${grupos.map((g) => html`<div class="grupo"><h3>${g.titulo} <span class="suave">(${g.casos.length})</span></h3><p class="suave pequeno texto">${g.texto}</p>${g.casos.slice(0, ui.abertos === g.tipo ? 999 : 5).map((c) => html`<div class="caso"><ul class="lista">${c.itens.map((l) => linhaLancamento(l, true))}</ul><p class="decidir">${c.corrigir && html`<button class="elo" data-corrigir="${c.chave}">${c.corrigir.rotulo}</button>`}<button class="elo" data-certo="${c.chave}">Está certo assim</button></p></div>`)}${g.casos.length > 5 && ui.abertos !== g.tipo && html`<button class="botao" data-abertos="${g.tipo}">Mostrar os ${g.casos.length}</button>`}</div>`)}`
+        : html`<p class="texto">Nada suspeito nos últimos 12 meses.</p><p class="suave pequeno texto" style="margin-top:4px">O app procura pagamento de fatura contado como gasto, cobranças iguais, lançamento digitado em dobro e transferência entre as suas contas.</p>`}</section>
+      <section class="faixa"><h2 class="topo">Comparar com o extrato ou a fatura</h2><p class="suave texto">Baixe o arquivo no banco, em PDF, OFX ou CSV, e escolha a conta. O app mostra o que está em um e falta no outro. O arquivo não é guardado, e nada é alterado.</p>
+        ${comparaveis.length ? html`<form data-envio="comparar" class="comparar"><label>Conta ou cartão<select id="a-conta" name="contaId">${opcoes(comparaveis.map((c) => [c.id, juntar(c.nome, c.final && `final ${c.final}`)]), ui.arquivo?.contaId)}</select></label><label>Arquivo<input id="a-arquivo" name="arquivo" type="file" accept=".pdf,.ofx,.csv,.txt,application/pdf,text/csv,text/plain,application/x-ofx"></label><label>Senha do PDF (se tiver)<input id="a-senha" name="senha" type="password" autocomplete="off"></label><p class="erro" role="alert"></p><div><button class="botao cheio">Comparar</button></div></form>` : html`<p class="vazio">Conecte um banco para ter com o que comparar.</p>`}
+        <div id="comparacao">${ui.arquivo && resultadoDaComparacao()}</div></section>`,
+      depois: desenharRespostas,
     };
   },
 
@@ -155,6 +176,54 @@ function desenharExtrato() {
     : html`<div class="vazio">Nada encontrado com esses filtros.<br><button class="botao" data-acao="limpar-filtros">Limpar filtros</button></div>`);
 }
 
+/* ---------- cartões ---------- */
+function todasAsFaturas() {
+  const r = n.resumoDasFaturas(e, hoje), semValor = r.cartoes.filter((c) => c.semValor).length, meses = r.meses.slice(0, 7), maior = Math.max(1, ...meses.map((m) => m.total)), colunas = r.cartoes.map((c) => c.conta);
+  return html`<section class="faixa campo heroi"><div><h2>Todas as faturas</h2>${grande(r.total)}<p class="suave texto">O que falta pagar das faturas fechadas, mais o que já foi comprado nas abertas. Não inclui as parcelas dos próximos meses.</p></div>
+      <dl class="pilha"><div><dt>Fechadas, a pagar</dt><dd>${dinheiro(r.fechado)}</dd></div><div><dt>Em aberto, estimado</dt><dd>${dinheiro(r.emAberto)}</dd></div></dl></section>
+    <section class="faixa duas"><div><h2 class="topo">Por cartão</h2><ul class="lista">${r.cartoes.map((c) => html`<li><div class="item"><span class="nome">${c.conta.nome}</span><span class="valor">${c.semValor ? 'Sem valor' : dinheiro(c.total)}</span><span class="sub ${c.vencida ? 'alerta' : ''}" style="grid-column:1/-1">${c.semValor ? 'O banco ainda não informou a fatura' : juntar(c.fechado > 0 && `${dinheiro(c.fechado)} ${c.manual ? 'a pagar' : 'fechada'}, ${c.vencimento < hoje ? 'venceu' : 'vence'} em ${dataCurta(c.vencimento)}`, c.emAberto !== 0 && `${dinheiro(c.emAberto)} em aberto`, !c.fechado && !c.emAberto && 'nada a pagar', c.manual && 'cadastrado à mão')}</span></div></li>`)}</ul>${semValor > 0 && html`<p class="suave pequeno" style="margin-top:12px">${semValor} ${semValor === 1 ? 'cartão está' : 'cartões estão'} fora do total, por falta de valor.</p>`}</div>
+      <div><h2 class="topo">Por mês de vencimento</h2>${meses.length ? html`<ul class="rank">${meses.map((m) => html`<li><div class="rotulo"><span>${inicial(mesLongo(m.mes))}${m.estimada && html` <small class="suave">com estimativa</small>`}</span><span>${dinheiro(m.total)}</span></div>${barra(m.total / maior)}</li>`)}</ul>
+        ${colunas.length > 1 && html`<details><summary>Ver cada cartão em tabela</summary><div class="rolar"><table><thead><tr><th>Mês</th>${colunas.map((c) => html`<th>${c.nome}</th>`)}<th>Total</th></tr></thead><tbody>${meses.map((m) => html`<tr><td>${mesLongo(m.mes)}</td>${colunas.map((c) => html`<td>${dinheiro(m.partes.filter((p) => p.conta === c).reduce((s, p) => s + p.valor, 0))}</td>`)}<td>${dinheiro(m.total)}</td></tr>`)}</tbody></table></div></details>`}` : html`<p class="vazio">Nenhuma fatura informada ainda.</p>`}</div></section>`;
+}
+const cartaoManual = (r) => html`<section class="faixa"><div class="topo"><h2>${r.conta.nome}</h2><button class="elo" data-cartao="${r.conta.id}">Editar cartão</button></div><p class="suave texto" style="margin:-8px 0 16px">Cadastrado à mão. Quando uma fatura fechar, informe o valor aqui.</p>
+  <ul class="lista">${r.faturas.slice(0, 12).map((f) => html`<li><button class="item" data-fatura="${f.id}"><span class="nome">${inicial(mesLongo(f.vencimento))}</span><span class="valor">${dinheiro(f.total)}</span><span class="sub ${!f.quitada && f.vencimento < hoje ? 'alerta' : ''}">${f.quitada ? 'paga' : `${f.vencimento < hoje ? 'venceu' : 'vence'} em ${dataCurta(f.vencimento)}`}</span></button></li>`)}</ul><p style="margin-top:16px"><button class="botao" data-nova-fatura="${r.conta.id}">Nova fatura</button></p></section>`;
+const camposDaFatura = (f, vencimento) => html`<div class="par">${campoValor('total', 'Valor da fatura', f ? paraCampo(f.total) : '')}<label>Vencimento<input id="d-vencimento" type="date" name="vencimento" value="${f?.vencimento ?? vencimento}"></label></div><label class="marcar"><input type="checkbox" id="d-paga" name="paga" ${f && f.pago >= f.total ? html`checked` : ''}> Já está paga</label>`;
+const lerFatura = (d) => { if (!n.dataValida(d.vencimento)) throw new Error('Confira o vencimento.'); return { total: exigirValor(d.total, 'o valor da fatura'), vencimento: d.vencimento, paga: Boolean(d.paga) }; };
+const novoCartao = () => abrir('Adicionar cartão', html`<p class="suave pequeno">Para cartões de bancos que não conectam. Os conectados chegam sozinhos, então não os repita aqui.</p>${campoTexto('nome', 'Nome do cartão', '', 60)}${camposDaFatura(null, '')}<p class="suave pequeno">A fatura entra no total e, até ser paga, diminui o seu patrimônio. O gasto conta quando o pagamento sair da sua conta.</p>`, (d) => { if (!d.nome.trim()) throw new Error('Dê um nome ao cartão.'); return enviar('POST', 'cartoes', { nome: d.nome, ...lerFatura(d) }, 'Cartão adicionado'); });
+const editarCartao = (c) => abrir('Editar cartão', campoTexto('nome', 'Nome do cartão', c.nome, 60), (d) => enviar('PATCH', `cartoes/${c.id}`, { nome: d.nome }, 'Cartão salvo'), { excluir: ['Excluir', async () => { setTimeout(() => confirmar(`Excluir ${c.nome}?`, 'As faturas que você informou deste cartão também serão excluídas. Não dá para desfazer.', 'Excluir', () => enviar('DELETE', `cartoes/${c.id}`, {}, 'Cartão excluído'))); }] });
+function editarFatura(f, contaId = f.contaId) {
+  const ultima = e.faturas.filter((x) => x.contaId === contaId).map((x) => x.vencimento).sort().at(-1);
+  abrir(juntar(f ? 'Editar fatura' : 'Nova fatura', e.contas.find((c) => c.id === contaId).nome), camposDaFatura(f, ultima ? n.somarMesesData(ultima, 1) : ''), (d) => enviar(f ? 'PATCH' : 'POST', f ? `faturas/${f.id}` : 'faturas', { contaId, ...lerFatura(d) }, 'Fatura salva'), { excluir: f && ['Excluir', () => enviar('DELETE', `faturas/${f.id}`, {}, 'Fatura excluída')] });
+}
+
+/* ---------- suporte ---------- */
+const tabelaDoMes = () => { const c = composicaoDoMes(e, ui.mes, hoje); return html`<table class="conta-do-mes"><caption>${inicial(mesLongo(ui.mes))}</caption><tbody><tr><td>Gastos pela conta</td><td>${dinheiro(c.conta)}</td></tr><tr><td>Compras no cartão</td><td>${dinheiro(c.cartao)}</td></tr><tr class="soma"><td>Saiu</td><td>${dinheiro(c.saiu)}</td></tr>${[['Pagamento de fatura', c.faturas], ['Entre minhas contas', c.entreContas], ['Aplicações', c.aplicacoes], ['Ignorados', c.ignorados]].filter(([, v]) => v).map(([t, v]) => html`<tr class="suave"><td>${t}, fora da soma</td><td>${dinheiro(v)}</td></tr>`)}</tbody></table>`; };
+const resposta = (q, aberta) => html`<li><details ${aberta ? html`open` : ''}><summary>${q.p}</summary>${q.r(e, hoje).filter(Boolean).map((t) => html`<p>${t}</p>`)}${q.composicao && tabelaDoMes()}</details></li>`;
+function desenharRespostas() {
+  const texto = ui.duvida.trim();
+  if (!texto) return por($('#respostas'), html`<ul class="perguntas">${(ui.todas ? PERGUNTAS : PERGUNTAS.slice(0, 5)).map((q) => resposta(q))}</ul>${!ui.todas && html`<p style="margin-top:14px"><button class="elo" data-acao="todas-as-perguntas">Ver as ${PERGUNTAS.length} perguntas</button></p>`}`);
+  const { respostas, lancamentos: ls } = procurar(texto, e);
+  por($('#respostas'), respostas.length || ls.length ? html`${ls.length > 0 && html`<ul class="lista explicados">${ls.slice(0, 5).map((l) => { const x = explicar(l, e, hoje); return html`${linhaLancamento(l, true)}<li class="porque"><p>${x.frase}</p>${x.detalhes.map((d) => html`<p class="suave pequeno">${d}</p>`)}</li>`; })}</ul>${ls.length > 5 && html`<p class="suave pequeno" style="margin-top:12px">Mostrando os 5 mais recentes de ${ls.length}. Escreva o valor para achar um específico.</p>`}`}${respostas.length > 0 && html`<ul class="perguntas">${respostas.map((q, i) => resposta(q, i === 0 && !ls.length))}</ul>`}`
+    : html`<p class="vazio">Não achei resposta pronta para isso. Tente uma palavra, como fatura, parcela ou estorno, ou o valor de um lançamento.</p>`);
+}
+const linhaDoArquivo = (x) => html`<li><div class="item"><span class="nome">${x.descricao}</span><span class="valor">${comSinal(x.valor)}</span><span class="sub">${juntar(dataCurta(x.data), x.parcelas && `parcela ${x.parcela} de ${x.parcelas}`)}</span></div></li>`;
+function resultadoDaComparacao() {
+  const a = ui.arquivo, conta = e.contas.find((c) => c.id === a.contaId); if (!conta) return '';
+  const r = comparar(a.documento, a.contaId, e, hoje), n1 = r.soNoArquivo.length, n2 = r.soNoApp.length, lista = (l, f, nome) => html`<ul class="lista">${l.slice(0, 30).map(f)}</ul>${l.length > 30 && html`<p class="suave pequeno" style="margin-top:10px">E mais ${l.length - 30} ${nome}.</p>`}`;
+  return html`<div class="topo" style="margin-top:32px"><h3>${a.nome}</h3><button class="elo" data-acao="fechar-comparacao">Fechar</button></div>
+    ${r.estranho && html`<p class="alerta texto" style="margin-bottom:14px">Quase nada bateu. Veja se a conta escolhida é a deste arquivo. Se for, o app não entendeu o formato deste banco, e o resultado abaixo não vale.</p>`}
+    <dl class="trio"><div><dt>Nos dois</dt><dd>${r.pares.length}</dd></div><div><dt>Só no arquivo</dt><dd>${n1}</dd></div><div><dt>Só no AbFi</dt><dd>${n2}</dd></div></dl>
+    <p class="texto">Li ${r.lidos} lançamentos, de ${dataCurta(r.de)} a ${dataCurta(r.ate)}.${r.cartao && ` As compras lidas, menos os estornos, somam ${dinheiro(r.total)}.`}</p>
+    ${r.cartao && r.fatura && html`<p class="texto ${r.fatura.total === r.total ? '' : 'suave'}">${r.fatura.total === r.total ? `É exatamente o total da fatura de ${mesLongo(r.fatura.vencimento)}.` : `O banco informou ${dinheiro(r.fatura.total)} para a fatura de ${mesLongo(r.fatura.vencimento)}. A diferença pode ser saldo anterior, encargos ou uma linha que o app não conseguiu ler.`}</p>`}
+    ${r.cartao && !r.fatura && html`<p class="suave texto">Confira essa soma com o total impresso na fatura. Se for diferente, alguma linha pode não ter sido lida.</p>`}
+    ${r.antigos > 0 && html`<p class="suave texto">${r.antigos} ${r.antigos === 1 ? 'lançamento é' : 'lançamentos são'} de antes de ${r.inicio ? dataCurta(r.inicio) : 'qualquer registro'}, quando começam os dados desta conta no AbFi.</p>`}
+    ${n1 > 0 && html`<div class="grupo"><h3>Só no arquivo</h3><p class="suave pequeno texto">Estão no arquivo do banco, e não no AbFi. Se forem recentes, devem chegar em alguns dias.</p>${lista(r.soNoArquivo, linhaDoArquivo, 'no arquivo')}</div>`}
+    ${n2 > 0 && html`<div class="grupo"><h3>Só no AbFi</h3><p class="suave pequeno texto">Estão no AbFi, e não no arquivo. Se for um erro, abra e marque "Ignorar nas somas do mês".</p>${lista(r.soNoApp, ({ l, repete, naBorda }) => html`${linhaLancamento(l, true)}${repete ? html`<li class="porque"><p class="alerta pequeno">Repete outro lançamento, e no arquivo ele aparece uma vez só. Deve estar em dobro.</p></li>` : naBorda && html`<li class="porque"><p class="suave pequeno">Está no começo ou no fim do período. Pode ser do arquivo anterior ou do próximo.</p></li>`}`, 'no AbFi')}</div>`}
+    ${r.repetidas.length > 0 && html`<div class="grupo"><h3>Iguais dentro do próprio arquivo</h3><p class="suave pequeno texto">Mesmo lugar e mesmo valor, em dias próximos. Se foi uma compra só, conteste com o banco.</p>${lista(r.repetidas.flat(), linhaDoArquivo, 'iguais')}</div>`}
+    ${!r.estranho && !n1 && !n2 && html`<p class="texto" style="margin-top:14px"><b>Tudo bateu.</b> Cada lançamento do arquivo está no AbFi, e nada sobrou.</p>`}
+    <details><summary>Ver tudo o que foi lido no arquivo</summary><ul class="lista">${a.documento.itens.map(linhaDoArquivo)}</ul></details>`;
+}
+
 /* ---------- diálogos ---------- */
 function abrir(titulo, campos, salvar, { excluir, botao = 'Salvar' } = {}) {
   por(dialogo, html`<form novalidate><h2 id="dialogo-titulo">${titulo}</h2>${campos}<p class="erro" role="alert"></p><div class="acoes"><button class="botao cheio" value="ok">${botao}</button><button type="button" class="botao" data-fechar>Cancelar</button>${excluir && html`<button type="button" class="botao perigo" data-excluir>${excluir[0]}</button>`}</div></form>`);
@@ -177,7 +246,7 @@ async function enviar(metodo, caminho, corpo, recado) { await chamar(metodo, `/a
 
 const direcao = (v) => html`<div class="escolha" role="radiogroup" aria-label="Direção">${[['-1', 'Saída'], ['1', 'Entrada']].map(([x, t]) => html`<label>${t}<input type="radio" name="sinal" value="${x}" ${String(v) === x ? html`checked` : ''}></label>`)}</div>`;
 function novoLancamento() {
-  const contas = e.contas.filter((c) => c.origem === 'manual');
+  const contas = e.contas.filter((c) => c.origem === 'manual' && c.tipo === 'BANK');
   if (!contas.length) return novaConta();
   abrir('Novo lançamento', html`${direcao(-1)}${campoValor('valor', 'Valor')}${campoTexto('descricao', 'Descrição')}
     <div class="par"><label>Data<input id="d-data" type="date" name="data" value="${hoje}"></label><label>Conta<select id="d-conta" name="contaId">${opcoes(contas.map((c) => [c.id, c.nome]))}</select></label></div>
@@ -194,7 +263,7 @@ function novoLancamento() {
 function editarLancamento(id) {
   const l = e.lancamentos.find((x) => x.id === id), manual = l.origem === 'manual', serie = manual && l.serie && e.lancamentos.some((x) => x.serie === l.serie && x.data > l.data);
   abrir(manual ? 'Editar lançamento' : comSinal(l.valor, l.moeda), html`${manual ? html`${direcao(l.valor < 0 ? -1 : 1)}${campoValor('valor', 'Valor', paraCampo(Math.abs(l.valor)))}<label>Data<input id="d-data" type="date" name="data" value="${l.data}"></label>` : html`<p class="suave">${juntar(dataCurta(l.data), l.conta?.nome, l.descricaoUsuario && `no banco: ${l.descricao}`)}</p>`}
-    ${campoTexto('descricao', 'Descrição', l.titulo)}${l.emParcelas && html`<p class="suave pequeno">O nome vale para todas as parcelas desta compra.</p>`}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
+    <p class="explica">${explicar(l, e, hoje).frase}</p>${campoTexto('descricao', 'Descrição', l.titulo)}${l.emParcelas && html`<p class="suave pequeno">O nome vale para todas as parcelas desta compra.</p>`}<label>Categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria(l.categoria.id)}</select></label>
     ${!manual && html`<label class="marcar"><input type="checkbox" id="d-sempre" name="sempre"> Usar sempre esta categoria para "${n.semParcela(l.descricao)}"</label>`}
     ${campoTexto('nota', 'Nota', l.nota ?? '', 500)}<label class="marcar"><input type="checkbox" id="d-ignorada" name="ignorada" ${l.ignorada ? html`checked` : ''}> Ignorar nas somas do mês</label>`, async (d) => {
     const corpo = { categoriaId: d.categoriaId, descricao: d.descricao.trim(), nota: d.nota.trim(), ignorada: Boolean(d.ignorada) };
@@ -234,7 +303,9 @@ function editarBem(x) {
 
 /* ---------- ações ---------- */
 const acoes = {
-  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(), 'novo-bem': () => editarBem(),
+  'todas-as-perguntas': () => { ui.todas = true; desenharRespostas(); },
+  'fechar-comparacao': () => { ui.arquivo = null; desenhar(); }, 'rever-conferidos': () => enviar('DELETE', 'conferidos', {}, 'Conferência refeita'),
+  'novo-lancamento': novoLancamento, 'nova-conta': () => novaConta(), 'novo-orcamento': () => editarOrcamento(), 'nova-meta': () => editarMeta(), 'nova-posicao': () => editarPosicao(), 'novo-bem': () => editarBem(), 'novo-cartao': novoCartao,
   'nova-regra': () => abrir('Nova regra', html`${campoTexto('texto', 'Quando a descrição contiver', '', 80)}<label>Usar a categoria<select id="d-categoria" name="categoriaId">${opcoesCategoria('')}</select></label>`, (d) => enviar('POST', 'regras', { texto: d.texto.trim(), categoriaId: d.categoriaId }, 'Regra salva')),
   'nova-categoria': () => abrir('Nova categoria', html`${campoTexto('nome', 'Nome', '', 40)}<div class="escolha" role="radiogroup" aria-label="Tipo"><label>Despesa<input type="radio" name="tipo" value="despesa" checked></label><label>Receita<input type="radio" name="tipo" value="receita"></label></div>`, (d) => enviar('POST', 'categorias', { nome: d.nome.trim(), tipo: d.tipo }, 'Categoria criada')),
   'mostrar-mais': () => { ui.limite += 150; desenharExtrato(); },
@@ -261,6 +332,10 @@ const acoes = {
   sair: async () => { await chamar('POST', '/api/sair'); location.reload(); },
 };
 const envios = {
+  async comparar(d) {
+    const conta = e.contas.find((c) => c.id === d.contaId), documento = await lerDocumento(d.arquivo, { cartao: conta.tipo === 'CREDIT', hoje, senha: d.senha });
+    ui.arquivo = { contaId: d.contaId, nome: d.arquivo.name, documento }; desenhar(); $('#comparacao').scrollIntoView({ block: 'start' });
+  },
   credenciais: (d) => enviar('PUT', 'pluggy', { clientId: d.clientId.trim(), clientSecret: d.clientSecret.trim() }, 'Credenciais verificadas'),
   conectar: (d) => enviar('POST', 'conexoes', { itemId: d.itemId.trim() }, 'Instituição conectada'),
 };
@@ -275,6 +350,12 @@ app.addEventListener('click', (ev) => {
   else if (d.meta) editarMeta(e.metas.find((m) => m.id === d.meta));
   else if (d.posicao) editarPosicao(e.investimentos.find((i) => i.id === d.posicao));
   else if (d.bem) editarBem(e.bens.find((x) => x.id === d.bem));
+  else if (d.cartao) editarCartao(e.contas.find((c) => c.id === d.cartao));
+  else if (d.fatura) editarFatura(e.faturas.find((f) => f.id === d.fatura));
+  else if (d.novaFatura) editarFatura(null, d.novaFatura);
+  else if (d.abertos) { ui.abertos = d.abertos; desenhar(); }
+  else if (d.certo) enviar('POST', 'conferidos', { chave: d.certo }, 'Marcado como certo').catch((x) => avisar(x.message));
+  else if (d.corrigir) corrigir(d.corrigir, b);
   else if (d.tirar) confirmar('Remover?', d.tirar.startsWith('categorias') ? 'Os lançamentos voltam para a categoria automática. Regras e limites desta categoria também saem.' : 'Os lançamentos voltam para a categoria automática.', 'Remover', () => enviar('DELETE', d.tirar, {}, 'Removido'));
   else if (d.desconectar) confirmar('Remover esta instituição?', 'Contas, extrato, cartões e investimentos dela saem do app, com as suas edições. A autorização no Passport continua até você revogar por lá.', 'Remover', () => enviar('DELETE', `conexoes/${d.desconectar}`, {}, 'Instituição removida'));
 });
@@ -283,7 +364,12 @@ app.addEventListener('submit', async (ev) => {
   const form = ev.target, b = $('button', form), rotulo = b.textContent, erro = $('.erro', form); erro.textContent = ''; b.disabled = true; b.textContent = 'Um momento…';
   try { await f(Object.fromEntries(new FormData(form))); } catch (x) { erro.textContent = x.message; b.disabled = false; b.textContent = rotulo; }
 });
-app.addEventListener('input', (ev) => { const m = ev.target.id?.match(/^f-(\w+)$/); if (m) { ui.filtro[m[1]] = ev.target.value; ui.limite = 150; desenharExtrato(); } });
+async function corrigir(chave, b) {
+  const c = conferir(e, hoje).flatMap((g) => g.casos).find((x) => x.chave === chave); if (!c) return;
+  b.disabled = true;
+  try { for (const l of c.itens) await chamar('PATCH', `/api/lancamentos/${l.id}`, { contaId: l.contaId, data: l.data, valor: l.valor, descricao: l.titulo, nota: l.nota ?? '', ignorada: Boolean(l.ignorada), categoriaId: c.corrigir.categoriaId }); await carregar(); avisar('Corrigido'); } catch (x) { avisar(x.message); b.disabled = false; }
+}
+app.addEventListener('input', (ev) => { if (ev.target.id === 's-duvida') { ui.duvida = ev.target.value; return desenharRespostas(); } const m = ev.target.id?.match(/^f-(\w+)$/); if (m) { ui.filtro[m[1]] = ev.target.value; ui.limite = 150; desenharExtrato(); } });
 dialogo.addEventListener('click', (ev) => { if (ev.target.closest('[data-fechar]')) dialogo.close(); });
 // O evento chega depois de fechar; se outro diálogo já abriu no lugar, não mexe nele.
 dialogo.addEventListener('close', () => { if (!dialogo.open) dialogo.replaceChildren(); });

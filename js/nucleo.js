@@ -35,7 +35,7 @@ export function lerValor(texto) {
   return Number.isSafeInteger(v) ? v : null;
 }
 export const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-const soma = (lista, f) => lista.reduce((t, x) => t + f(x), 0);
+export const soma = (lista, f) => lista.reduce((t, x) => t + f(x), 0);
 
 /* ---------- lançamentos ---------- */
 /** Repetição mensal ou parcelamento. No parcelamento, os centavos que sobram vão nas primeiras parcelas. */
@@ -52,13 +52,13 @@ export function gerarSerie({ data, valor, descricao, ...resto }, modo, n) {
 /* ---------- parcelas da mesma compra ---------- */
 // O banco manda cada parcela como um lançamento solto. Para o nome valer na compra inteira, é preciso reconhecer as irmãs.
 const NO_FIM = /(\d{1,2})(\s*(?:\/|de)\s*)(\d{1,2})\s*$/i;
-function parcelaDe(t) {
+export function parcelaDe(t) {
   if (t.origem === 'manual') return t.serie && t.parcelas > 1 ? { n: t.parcela, de: t.parcelas } : null;
   if (t.parcelas > 1) return t.parcela ? { n: t.parcela, de: t.parcelas } : null;
   const m = t.descricao.match(NO_FIM); // alguns bancos só escrevem "2/10" na descrição
   return m && +m[1] >= 1 && +m[3] > 1 && +m[1] <= +m[3] ? { n: +m[1], de: +m[3] } : null;
 }
-const loja = (t, p) => normalizar(t.descricao).replace(new RegExp(`(?<!\\d)0?${p.n}\\s*(/|de)\\s*0?${p.de}(?!\\d)`, 'g'), ' ').replace(/\bparc(ela)?\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+export const loja = (t, p) => normalizar(t.descricao).replace(new RegExp(`(?<!\\d)0?${p.n}\\s*(/|de)\\s*0?${p.de}(?!\\d)`, 'g'), ' ').replace(/\bparc(ela)?\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 /** `a` vem antes de `b`. Loja e número de parcelas já são iguais; faltam o valor (a diferença é só de centavos) e a data. */
 function mesmaCompra(a, b) {
   const passo = b.p.n - a.p.n, x = a.t.dataCompra, y = b.t.dataCompra;
@@ -183,16 +183,39 @@ export function acompanharMeta(meta, hoje) {
 
 /* ---------- cartões ---------- */
 export function resumoDoCartao(conta, estado, hoje) {
-  const faturas = estado.faturas.filter((f) => f.contaId === conta.id).sort((a, b) => (a.vencimento < b.vencimento ? 1 : -1));
+  const manual = conta.origem === 'manual', creditos = estado.lancamentos.filter((l) => l.contaId === conta.id && l.valor > 0 && !l.ignorada && l.categoria.id === 'pagamento-cartao' && l.data <= hoje);
+  const ordem = estado.faturas.filter((f) => f.contaId === conta.id).sort((a, b) => (a.vencimento < b.vencimento ? 1 : -1)), fechou = (f) => f.fechamento ?? somarDias(f.vencimento, -12);
+  // Nem todo banco lista os pagamentos dentro da fatura: os créditos que chegaram ao cartão depois do fechamento também valem.
+  const faturas = ordem.map((f, i) => {
+    const fim = [somarDias(f.vencimento, 15), ...(i ? [fechou(ordem[i - 1])] : [])].sort()[0], pago = Math.max(f.pago, manual ? 0 : soma(creditos.filter((l) => l.data > fechou(f) && l.data <= fim), (l) => l.valor));
+    return { ...f, pago, quitada: pago >= f.total, falta: Math.max(0, f.total - pago) };
+  });
   const fechamento = faturas.map((f) => f.fechamento).filter((d) => d && d <= hoje).sort().at(-1) ?? null;
   const compras = estado.lancamentos.filter((l) => l.contaId === conta.id && !l.ignorada && l.natureza !== 'neutro' && l.moeda === 'BRL');
   // Sem a data do último fechamento não há como estimar a fatura em aberto: melhor não mostrar do que inventar.
   const emAberto = fechamento ? -soma(compras.filter((l) => l.data > fechamento && l.data <= hoje), (l) => l.valor) || 0 : null;
   const proxima = faturas.filter((f) => f.vencimento >= hoje).at(-1) ?? null;
   return {
-    conta, faturas, fechamento, emAberto, proxima, paga: Boolean(proxima && proxima.pago >= proxima.total),
+    conta, faturas, fechamento, emAberto, proxima, paga: Boolean(proxima?.quitada), manual, vencidas: manual ? faturas.filter((f) => !f.quitada && f.vencimento < hoje) : [],
     vencimento: proxima?.vencimento ?? (conta.vencimento && conta.vencimento >= hoje ? conta.vencimento : null),
     parcelamentos: parcelamentos(compras, hoje),
+  };
+}
+/** Todas as faturas juntas, dos cartões conectados e dos cadastrados à mão: por cartão e por mês de vencimento. */
+export function resumoDasFaturas(estado, hoje) {
+  const meses = new Map(), somarNoMes = (data, conta, valor, estimada) => { if (!valor) return; const m = mesDe(data); meses.set(m, [...(meses.get(m) ?? []), { conta, valor, estimada }]); };
+  const cartoes = estado.contas.filter((c) => c.ativa && c.tipo === 'CREDIT' && c.moeda === 'BRL').map((conta) => {
+    const r = resumoDoCartao(conta, estado, hoje), aPagar = r.manual ? r.faturas.filter((f) => !f.quitada) : r.proxima && !r.paga ? [r.proxima] : [];
+    for (const f of r.faturas) somarNoMes(f.vencimento, conta, f.total, false);
+    // A fatura em aberto vence um mês depois da última que fechou.
+    if (r.emAberto) somarNoMes(somarMesesData(r.faturas[0].vencimento, 1), conta, r.emAberto, true);
+    const fechado = soma(aPagar, (f) => f.falta);
+    return { conta, manual: r.manual, fechado, emAberto: r.emAberto ?? 0, semValor: !r.manual && r.emAberto == null && !r.faturas.length, vencimento: aPagar.map((f) => f.vencimento).sort()[0] ?? null, vencida: r.vencidas.length > 0, total: fechado + (r.emAberto ?? 0) };
+  }).sort((a, b) => b.total - a.total);
+  const fechado = soma(cartoes, (c) => c.fechado), emAberto = soma(cartoes, (c) => c.emAberto);
+  return {
+    cartoes, fechado, emAberto, total: fechado + emAberto,
+    meses: [...meses].map(([mes, partes]) => ({ mes, partes, total: soma(partes, (p) => p.valor), estimada: partes.some((p) => p.estimada) })).sort((a, b) => (a.mes < b.mes ? 1 : -1)),
   };
 }
 /** "Loja 2/10" → "Loja" */
@@ -249,6 +272,7 @@ export function avisos(estado, hoje, dinheiro, dataCurta) {
   for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'CREDIT')) {
     const r = resumoDoCartao(c, estado, hoje);
     if (r.proxima && !r.paga && diasEntre(hoje, r.proxima.vencimento) <= 7) add(true, `Fatura ${c.nome} de ${dinheiro(r.proxima.total)} vence ${quando(r.proxima.vencimento)}`, 'cartoes');
+    for (const f of r.vencidas) add(true, `Fatura ${c.nome} de ${dinheiro(f.total)} venceu em ${dataCurta(f.vencimento)}. Se já pagou, marque como paga`, 'cartoes');
   }
   for (const c of estado.contas.filter((x) => x.ativa && x.tipo === 'BANK' && x.saldo < 0)) add(true, `${c.nome} está negativa em ${dinheiro(-c.saldo)}`, 'resumo');
   for (const o of acompanharOrcamentos(estado, mesDe(hoje), hoje)) if (o.estourou) add(true, `${o.categoria.nome} passou ${dinheiro(-o.restante)} do limite do mês`, 'planejamento');

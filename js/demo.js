@@ -14,6 +14,7 @@ const e = {
     { id: 'poupa', nome: 'Conta de reserva', instituicao: 'Banco Vértice', final: '8830', tipo: 'BANK', saldo: 421090, origem: 'pluggy' },
     { id: 'carteira', nome: 'Carteira', tipo: 'BANK', saldo: 0, saldoInicial: 60000, origem: 'manual' },
     { id: 'cartao', nome: 'Aurora Black', instituicao: 'Banco Aurora', final: '7719', tipo: 'CREDIT', saldo: 0, limite: 1800000, origem: 'pluggy' },
+    { id: 'avulso', nome: 'Cartão Litoral', tipo: 'CREDIT', saldo: 0, origem: 'manual' },
   ].map((c) => ({ moeda: 'BRL', ativa: 1, ...c })),
   transacoes: [], faturas: [], regras: [], categorias: [], historico: [],
   investimentos: [
@@ -30,7 +31,7 @@ const e = {
   metas: [{ id: 'm1', nome: 'Reserva de emergência', alvo: 6000000, guardado: 4150000, prazo: `${somarMeses(mesAtual, 10)}-01` }, { id: 'm2', nome: 'Viagem a Portugal', alvo: 1800000, guardado: 520000, prazo: `${somarMeses(mesAtual, 7)}-01` }],
   conexoes: [{ id: 'x1', instituicao: 'Banco Aurora', consentimentoAte: somarDias(hoje, 290) }, { id: 'x2', instituicao: 'Banco Vértice', consentimentoAte: somarDias(hoje, 290) }, { id: 'x3', instituicao: 'Corretora Norte', consentimentoAte: somarDias(hoje, 11) }]
     .map((c) => ({ status: 'UPDATED', erro: null, avisos: null, atualizadoEm: `${hoje}T09:12:00.000Z`, sincronizadoEm: new Date().toISOString(), ...c })),
-  pluggy: { configurado: true, origem: 'app', final: 'demo' }, sincronizando: false,
+  pluggy: { configurado: true, origem: 'app', final: 'demo' }, sincronizando: false, conferidos: [],
 };
 const lancar = (data, contaId, descricao, valor, categoriaAuto, mais = {}) => e.transacoes.push({ id: novoId(), contaId, origem: contaId === 'carteira' ? 'manual' : 'pluggy', data, descricao, valor, moeda: 'BRL', status: 'POSTED', categoriaAuto, pareada: 0, ignorada: 0, categoriaUsuario: null, descricaoUsuario: null, nota: null, ...mais });
 
@@ -60,10 +61,12 @@ for (let i = -11; i <= 0; i++) {
   if (i === 0) Object.assign(e.contas.find((c) => c.id === 'cartao'), { saldo: total + 5 * 54900 + (passou(10) ? 0 : faturaAnterior), vencimento: `${somarMeses(mes, 1)}-10` });
   faturaAnterior = total;
 }
+for (let k = 0; k < 2; k++) lancar(somarDias(hoje, -3), 'cartao', 'Posto Avenida', -18000, 'transporte');
 lancar(somarDias(hoje, -6), 'carteira', 'Feira de domingo', -8600, 'outros', { categoriaUsuario: 'mercado' });
 Object.assign(e.contas.find((c) => c.id === 'cartao'), { limiteDisponivel: 1800000 - e.contas.find((c) => c.id === 'cartao').saldo });
 
-const manuais = () => e.contas.filter((c) => c.origem === 'manual').forEach((c) => { c.saldo = c.saldoInicial + e.transacoes.filter((t) => t.contaId === c.id && t.data <= hoje).reduce((s, t) => s + t.valor, 0); });
+for (let i = -3; i <= 1; i++) { const vencimento = `${somarMeses(mesAtual, i)}-08`, total = [81240, 64990, 129415, 90870, 118260][i + 3]; e.faturas.push({ id: novoId(), contaId: 'avulso', fechamento: null, vencimento, total, minimo: null, pago: vencimento <= hoje ? total : 0 }); }
+const manuais = () => e.contas.filter((c) => c.origem === 'manual').forEach((c) => { if (c.tipo === 'CREDIT') { c.saldo = e.faturas.filter((f) => f.contaId === c.id).reduce((s, f) => s + Math.max(0, f.total - f.pago), 0); return; } c.saldo = c.saldoInicial + e.transacoes.filter((t) => t.contaId === c.id && t.data <= hoje).reduce((s, t) => s + t.valor, 0); });
 manuais();
 { const p = patrimonio(e.contas, e.investimentos, e.bens);
   for (let s = 52; s >= 0; s--) { const f = 1 - s * 0.0046 - (s ? (sorte() - 0.5) * 0.012 : 0); e.historico.push({ data: somarDias(hoje, -7 * s), contas: Math.round(p.contas * f), cartoes: s ? Math.round(p.cartoes * (0.8 + sorte() * 0.3)) : p.cartoes, investimentos: Math.round(p.investimentos * f), bens: p.bens }); } }
@@ -77,6 +80,8 @@ const rotas = {
   'DELETE lancamentos': (id, d) => { const t = e.transacoes.find((x) => x.id === id); e.transacoes = e.transacoes.filter((x) => (d?.proximas && t.serie ? !(x.serie === t.serie && x.data >= t.data) : x !== t)); },
   'POST contas': (_, d) => e.contas.push({ id: novoId(), origem: 'manual', tipo: 'BANK', moeda: 'BRL', ativa: 1, ...d }), 'PATCH contas': (id, d) => mudar('contas', id, d),
   'DELETE contas': (id) => { tirar('contas', id); e.transacoes = e.transacoes.filter((t) => t.contaId !== id); },
+  'POST cartoes': (_, { nome, ...d }) => { const id = novoId(); e.contas.push({ id, nome, tipo: 'CREDIT', origem: 'manual', moeda: 'BRL', ativa: 1, saldo: 0 }); rotas['POST faturas'](null, { contaId: id, ...d }); }, 'PATCH cartoes': (id, d) => mudar('contas', id, d), 'DELETE cartoes': (id) => { tirar('contas', id); e.faturas = e.faturas.filter((f) => f.contaId !== id); },
+  'POST faturas': (_, { paga, ...d }) => e.faturas.push({ id: novoId(), fechamento: null, minimo: null, ...d, pago: paga ? d.total : 0 }), 'PATCH faturas': (id, { paga, ...d }) => mudar('faturas', id, { ...d, pago: paga ? d.total : 0 }), 'DELETE faturas': (id) => tirar('faturas', id),
   'PUT orcamentos': (id, { limite }) => { e.orcamentos = e.orcamentos.filter((o) => o.categoriaId !== id); if (limite) e.orcamentos.push({ categoriaId: id, limite }); },
   'POST metas': (_, d) => e.metas.push({ id: novoId(), ...d }), 'PATCH metas': (id, d) => mudar('metas', id, d), 'DELETE metas': (id) => tirar('metas', id),
   'POST investimentos': (_, d) => e.investimentos.push({ id: novoId(), origem: 'manual', moeda: 'BRL', ...posicao(d) }), 'PATCH investimentos': (id, d) => mudar('investimentos', id, posicao(d)), 'DELETE investimentos': (id) => tirar('investimentos', id),
@@ -84,6 +89,7 @@ const rotas = {
   'POST regras': (_, d) => { e.regras = e.regras.filter((r) => r.texto.toLowerCase() !== d.texto.toLowerCase()); e.regras.push({ id: novoId(), ...d }); }, 'DELETE regras': (id) => tirar('regras', id),
   'POST categorias': (_, d) => e.categorias.push({ id: novoId(), ...d }),
   'DELETE categorias': (id) => { tirar('categorias', id); e.transacoes.forEach((t) => { if (t.categoriaUsuario === id) t.categoriaUsuario = null; }); e.regras = e.regras.filter((r) => r.categoriaId !== id); e.orcamentos = e.orcamentos.filter((o) => o.categoriaId !== id); },
+  'POST conferidos': (_, d) => e.conferidos.push(d.chave), 'DELETE conferidos': () => { e.conferidos = []; },
   'POST sincronizar': () => {},
 };
 export async function chamar(metodo, caminho, corpo) {

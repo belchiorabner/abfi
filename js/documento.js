@@ -1,0 +1,193 @@
+// Lê o extrato ou a fatura que você baixou do banco (PDF, OFX ou CSV) e compara com os lançamentos. O arquivo não sai do aparelho nem é guardado.
+import { dataValida, diasEntre, lerValor, loja, normalizar, parcelaDe, somarDias, somarMesesData, soma } from './nucleo.js';
+import { repetidos } from './suporte.js';
+
+const erro = (m) => { throw new Error(m); };
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const DATA = String.raw`(?<![\d/.,-])(?:(\d{2})([/.-])(\d{2})(?:\2(20\d{2}|\d{2}))?|(\d{1,2})[ /]?(?:de )?(${MESES.join('|')})(?:[a-zç]{2,6})?\.?(?:[ /](?:de )?(20\d{2}))?)(?![\d/,]|\.\d)`;
+const VALOR = /(?<![\d.,])([+\-−–]\s?)?(?:R\$\s?)?([+\-−–]\s?)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?![\d%]|\s%)(?:\s?([+\-−–]|(?:CR|DB|C|D)(?![A-Za-zÀ-ú])))?/g;
+const temValor = (t) => t.search(VALOR) >= 0; // `search` não guarda posição, ao contrário de `test`
+// Linhas que somam ou resumem, e não são lançamentos.
+const RESUMO = /^(r\$ )?(saldo|s a l d o|sdo|total|subtotal|sub total|vencimento|limite|valor (total|da fatura|minimo|do documento)|pagamento minimo|fatura anterior|periodo|emissao|postagem|melhor dia|fechamento|previsao)\b/;
+const PAGAMENTO = /\b(pagamento|pagto|pgto)\b/;
+
+/** Dia e mês sem ano: usa o mais recente que não passe da data de referência do documento. */
+function completar(dia, mes, ano, referencia) {
+  if (ano) { const d = `${ano.length === 2 ? `20${ano}` : ano}-${mes}-${dia}`; return dataValida(d) ? d : null; }
+  for (let a = +referencia.slice(0, 4) + 1, i = 0; i < 5; a--, i++) { const d = `${a}-${mes}-${dia}`; if (dataValida(d) && d <= somarDias(referencia, 5)) return d; }
+  return null;
+}
+const partes = (m) => (m[1] ? [m[1], m[3], m[4]] : [m[5].padStart(2, '0'), String(MESES.indexOf(m[6].toLowerCase()) + 1).padStart(2, '0'), m[7]]);
+/** A data que situa o documento no tempo: o vencimento, se houver; senão, a data completa mais recente. */
+function referenciaDe(linhas, hoje) {
+  const limite = somarDias(hoje, 45), completas = [];
+  for (const [i, l] of linhas.entries()) for (const m of l.matchAll(new RegExp(DATA, 'gi'))) { const [d, mm, a] = partes(m), data = a && completar(d, mm, a, hoje); if (data && data <= limite && data > '2010') completas.push({ data, venc: /vencimento/i.test(`${linhas[i - 1] ?? ''} ${l}`) }); }
+  const v = completas.filter((x) => x.venc); // o vencimento mais citado, porque a fatura também mostra o da próxima
+  if (v.length) { const vezes = (d) => v.filter((x) => x.data === d).length; return v.map((x) => x.data).sort((a, b) => vezes(b) - vezes(a) || (a < b ? -1 : 1))[0]; }
+  return completas.map((x) => x.data).sort().at(-1) ?? hoje;
+}
+const limpar = (s) => s.replace(/[\t ]+/g, ' ').replace(/^[\s\-–.:|*]+|[\s\-–:|]+$/g, '').trim();
+function montar(data, texto) {
+  const valores = [...texto.matchAll(VALOR)].map((m) => { const v = lerValor(`${m[3]},${m[4]}`), s = m[1] ?? m[2] ?? m[5] ?? ''; return { v, sinal: /[-−–D]/.test(s) ? -1 : 1, marcado: Boolean(s), i: m.index, fim: m.index + m[0].length }; }).filter((x) => x.v);
+  if (!valores.length) return null;
+  let descricao = limpar(texto.slice(0, valores[0].i));
+  if (!/[a-zà-ú]{2}/i.test(descricao)) descricao = limpar(texto.slice(valores[0].fim, valores[1]?.i));
+  if (!/[a-zà-ú]{2}/i.test(descricao) || RESUMO.test(normalizar(descricao))) return null;
+  const p = descricao.match(/(?<![\d/])(\d{1,2})\s?(?:\/|de)\s?(\d{1,2})(?![\d/])(?!.*\d{1,2}\s?\/\s?\d{1,2})/i), parcelado = p && +p[1] >= 1 && +p[2] > 1 && +p[1] <= +p[2];
+  return { data, descricao, valor: valores[0].v * valores[0].sinal, marcado: valores[0].marcado, outros: valores.slice(1).map((x) => x.v), parcela: parcelado ? +p[1] : null, parcelas: parcelado ? +p[2] : null };
+}
+
+/** Linhas de texto, com tabulação onde há um vão de coluna, viram lançamentos. */
+export function lerLinhas(linhas, { cartao, hoje }) {
+  const referencia = referenciaDe(linhas, hoje), itens = [];
+  let aberto = null, ultimo = null; // `aberto`: tem data, mas o valor ainda não apareceu
+  const guardar = (x) => { if (x) { itens.push(x); ultimo = x.data; } return x; };
+  for (const linha of linhas) {
+    const datas = [...linha.matchAll(new RegExp(DATA, 'gi'))].filter((m) => { const antes = linha.slice(0, m.index); return /(^|\t)\s*(\S{1,3}\s+)?$/.test(antes) || [...antes.matchAll(VALOR)].some((v) => !antes.slice(v.index + v[0].length).trim()); });
+    const trechos = [];
+    for (const m of datas) {
+      const [d, mm, a] = partes(m), atual = trechos.at(-1);
+      if (atual && !temValor(linha.slice(atual.inicio, m.index))) continue; // segunda data da mesma linha, ou parcela "04/10"
+      const data = completar(d, mm, a, referencia); if (!data) continue;
+      if (atual) atual.fim = m.index;
+      trechos.push({ data, inicio: m.index + m[0].length, fim: linha.length });
+    }
+    if (!trechos.length) {
+      if (aberto && !RESUMO.test(normalizar(linha))) { const x = montar(aberto.data, `${aberto.texto} ${linha}`); if (x) guardar(x); else if (!temValor(linha) && aberto.linhas < 3) { aberto.texto += ` ${linha}`; aberto.linhas++; continue; } aberto = null; continue; }
+      // No extrato da conta, muitos bancos escrevem a data só no primeiro lançamento do dia.
+      if (!cartao && ultimo && /^\s*[a-zà-ú]/i.test(linha) && linha.includes('\t')) guardar(montar(ultimo, linha));
+      continue;
+    }
+    aberto = null;
+    for (const t of trechos) {
+      const texto = linha.slice(t.inicio, t.fim);
+      if (temValor(texto)) { const x = montar(t.data, texto); if (x) guardar(x); else ultimo = RESUMO.test(normalizar(limpar(texto))) ? t.data : ultimo; } else aberto = { data: t.data, texto, linhas: 1 };
+    }
+  }
+  return semFuturas(itens);
+}
+/** Algumas faturas listam também as parcelas das próximas: fica só a menor de cada compra. */
+function semFuturas(itens) {
+  const chave = (x) => [loja(x, { n: x.parcela, de: x.parcelas }), x.parcelas, x.data].join('|'), menor = new Map();
+  for (const x of itens) if (x.parcelas) menor.set(chave(x), Math.min(x.parcela, menor.get(chave(x)) ?? 99));
+  return itens.filter((x) => !x.parcelas || x.parcela === menor.get(chave(x)));
+}
+
+/* ---------- formatos ---------- */
+export function lerOfx(texto) {
+  const campo = (b, nome) => b.match(new RegExp(`<${nome}>([^<\\r\\n]*)`, 'i'))?.[1].trim().replace(/&amp;/g, '&') ?? '';
+  return [...texto.matchAll(/<STMTTRN>([\s\S]*?)(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>|$)/gi)].map(([, b]) => {
+    const d = campo(b, 'DTPOSTED'), v = campo(b, 'TRNAMT').replace(/\s/g, ''), n = v.includes(',') ? lerValor(v) : Math.round(Number(v) * 100), memo = campo(b, 'MEMO'), nome = campo(b, 'NAME');
+    return { data: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, descricao: memo.includes(nome) ? memo || 'Sem descrição' : `${nome} ${memo}`.trim(), valor: n, marcado: true, outros: [] };
+  }).filter((x) => dataValida(x.data) && Number.isSafeInteger(x.valor) && x.valor).map(comParcela);
+}
+const comParcela = (x) => { const p = parcelaDe({ origem: 'pluggy', descricao: x.descricao }); return { ...x, parcela: p?.n ?? null, parcelas: p?.de ?? null }; };
+function celulas(linha, sep) {
+  const r = []; let atual = '', aspas = false;
+  for (let i = 0; i < linha.length; i++) { const c = linha[i]; if (c === '"') { if (aspas && linha[i + 1] === '"') { atual += '"'; i++; } else aspas = !aspas; } else if (c === sep && !aspas) { r.push(atual.trim()); atual = ''; } else atual += c; }
+  return [...r, atual.trim()];
+}
+export function lerCsv(texto, { hoje }) {
+  const linhas = texto.replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l.trim());
+  const sep = [';', '\t', ','].map((s) => [s, Math.max(0, ...linhas.slice(0, 40).map((l) => celulas(l, s).length))]).sort((a, b) => b[1] - a[1])[0][0], tabela = linhas.map((l) => celulas(l, sep));
+  const lerData = (s) => { let m = s?.match(/^(20\d{2})-(\d{2})-(\d{2})/); if (m) return dataValida(m[0]) ? m[0] : null; m = s?.match(new RegExp(`^${DATA}`, 'i')); return m ? completar(...partes(m), hoje) : null; };
+  const nome = (c) => normalizar(c), acha = (cab, ...res) => { for (const re of res) { const i = cab.findIndex((c) => re.test(nome(c))); if (i >= 0) return i; } return -1; };
+  const topo = tabela.findIndex((l) => l.some((c) => /^(data|date|dt)\b/.test(nome(c))) && l.some((c) => /valor|amount|quantia|debito|credito|montante/.test(nome(c))));
+  if (topo < 0) return [];
+  const cab = tabela[topo], iData = acha(cab, /^data (da |de )?(compra|lancamento|transacao|mov)/, /^(data|date|dt)\b/), iValor = acha(cab, /^valor \(?(em )?r\$/, /^(valor|amount|quantia|montante)\b(?!.*us\$)/), iDeb = acha(cab, /debito|saida/), iCred = acha(cab, /credito|entrada/), iParc = acha(cab, /parcela/);
+  const iDesc = cab.map((c, i) => [i, nome(c)]).filter(([i, c]) => ![iData, iValor].includes(i) && /descri|histor|lancamento|estabelecimento|title|memo|detalhe|favorecido/.test(c)).map(([i]) => i);
+  return tabela.slice(topo + 1).map((l) => {
+    const data = lerData(l[iData]), deb = iDeb >= 0 ? lerValor(l[iDeb]) : null, cred = iCred >= 0 ? lerValor(l[iCred]) : null, valor = (iValor >= 0 ? lerValor(l[iValor]) : null) ?? (deb ? -Math.abs(deb) : cred ? Math.abs(cred) : null), descricao = iDesc.map((i) => l[i]).filter(Boolean).join(' ') || 'Sem descrição', p = iParc >= 0 && l[iParc]?.match(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/);
+    if (!data || !valor || RESUMO.test(normalizar(descricao))) return null;
+    return p && +p[2] > 1 ? { data, descricao, valor, marcado: true, outros: [], parcela: +p[1], parcelas: +p[2] } : comParcela({ data, descricao, valor, marcado: true, outros: [] });
+  }).filter(Boolean);
+}
+
+/** Junta os pedaços de texto da página em linhas, com tabulação nos vãos de coluna. */
+export function emLinhas(pedacos) {
+  const itens = pedacos.filter((p) => p.str.trim()).map((p) => ({ t: p.str, x: p.transform[4], y: p.transform[5], l: p.width, h: Math.abs(p.transform[3]) || p.height || 8 })).sort((a, b) => b.y - a.y || a.x - b.x), linhas = [];
+  for (const p of itens) { const l = linhas.at(-1); if (l && Math.abs(l.y - p.y) <= Math.min(l.h, p.h) * 0.45) l.p.push(p); else linhas.push({ y: p.y, h: p.h, p: [p] }); }
+  return linhas.map(({ p }) => { let s = '', fim = null, antes = null; for (const x of p.sort((a, b) => a.x - b.x)) { if (antes && antes.t === x.t && Math.abs(antes.x - x.x) < 1) continue; const vao = fim == null ? 0 : x.x - fim; s += (fim == null ? '' : vao > x.h * 1.2 ? '\t' : vao > x.h * 0.12 && !/\s$/.test(s) ? ' ' : '') + x.t; fim = x.x + x.l; antes = x; } return s.trim(); });
+}
+async function lerPdf(bytes, senha) {
+  let pdf;
+  try { pdf = await import('../pdf/pdf.js'); } catch { erro('Não consegui abrir o leitor de PDF neste aparelho. Baixe o arquivo em OFX ou CSV no site do banco.'); }
+  pdf.GlobalWorkerOptions.workerSrc = new URL('../pdf/pdf.worker.js', import.meta.url).href;
+  const tarefa = pdf.getDocument({ data: bytes, password: senha || undefined, isEvalSupported: false, disableFontFace: true, useWorkerFetch: false, useWasm: false, enableXfa: false, verbosity: 0 });
+  try {
+    const doc = await tarefa.promise, linhas = [];
+    if (doc.numPages > 80) erro('O arquivo tem páginas demais. Baixe um período menor.');
+    for (let i = 1; i <= doc.numPages; i++) { const t = await (await doc.getPage(i)).getTextContent(); linhas.push(...emLinhas(t.items.filter((x) => x.str != null))); }
+    return linhas;
+  } catch (e) {
+    if (e?.name === 'PasswordException') throw Object.assign(new Error(senha ? 'A senha do PDF não confere.' : 'Este PDF tem senha. Digite-a no campo Senha do PDF. Costuma ser parte do seu CPF.'), { senha: true });
+    if (e?.name === 'InvalidPDFException') erro('Este PDF está danificado ou incompleto. Baixe de novo.');
+    throw e;
+  } finally { tarefa.destroy(); }
+}
+
+/** → { itens, formato } */
+export async function lerDocumento(arquivo, { cartao, hoje, senha }) {
+  if (!arquivo?.size) erro('Escolha o arquivo do extrato ou da fatura.');
+  if (arquivo.size > 20e6) erro('O arquivo é grande demais. O limite é 20 MB.');
+  const bytes = new Uint8Array(await arquivo.arrayBuffer()), inicio = String.fromCharCode(...bytes.slice(0, 1024));
+  if (inicio.includes('%PDF-')) {
+    const linhas = await lerPdf(bytes, senha);
+    if (linhas.join('').length < 40) erro('Este PDF é uma imagem, sem texto para ler. Baixe o arquivo no site ou no app do banco.');
+    return { itens: conferirVazio(lerLinhas(linhas, { cartao, hoje })), formato: 'pdf' };
+  }
+  if (/^PK|^\xd0\xcf\x11\xe0/.test(inicio)) erro('Planilha do Excel ainda não dá para ler aqui. Baixe em PDF, OFX ou CSV.');
+  let texto; try { texto = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { texto = new TextDecoder('windows-1252').decode(bytes); }
+  if (/<OFX>|OFXHEADER/i.test(texto)) return { itens: conferirVazio(lerOfx(texto)), formato: 'ofx' };
+  const csv = lerCsv(texto, { hoje });
+  return { itens: conferirVazio(csv.length ? csv : lerLinhas(texto.split(/\r?\n/), { cartao, hoje })), formato: csv.length ? 'csv' : 'texto' };
+}
+const conferirVazio = (itens) => (itens.length ? itens : erro('Não reconheci nenhum lançamento neste arquivo. Se ele for do banco, tente outro formato: OFX, CSV ou PDF.'));
+
+/* ---------- comparação ---------- */
+const fichas = (s) => new Set(normalizar(s).split(/[^a-z0-9]+/).filter((p) => p.length > 3));
+function distancia(l, x) {
+  const p = parcelaDe(l), dias = [diasEntre(l.data, x.data)];
+  if (p && x.parcelas && (p.n !== x.parcela || p.de !== x.parcelas)) return Infinity;
+  if (l.dataCompra) dias.push(diasEntre(l.dataCompra, x.data));
+  if (x.parcela > 1) dias.push(diasEntre(l.data, somarMesesData(x.data, x.parcela - 1)));
+  const d = Math.min(...dias.map(Math.abs)), mesma = p && x.parcelas;
+  return d > (mesma ? 35 : 5) ? Infinity : mesma ? d / 10 : d;
+}
+function casar(lancamentos, itens, valores) {
+  const porValor = new Map(), pares = [];
+  for (const l of lancamentos) porValor.set(l.valor, [...(porValor.get(l.valor) ?? []), l]);
+  for (const x of itens) for (const v of new Set(valores(x))) for (const l of porValor.get(v) ?? []) {
+    const d = distancia(l, x); if (d === Infinity) continue;
+    const a = fichas(l.descricao); pares.push({ l, x, custo: d + ([...fichas(x.descricao)].some((f) => a.has(f)) ? 0 : 3) });
+  }
+  const usados = new Set(), feitos = [];
+  for (const p of pares.sort((a, b) => a.custo - b.custo)) if (!usados.has(p.l) && !usados.has(p.x)) { usados.add(p.l).add(p.x); feitos.push(p); }
+  return feitos;
+}
+/** Compara o arquivo com uma conta do app. Nada é alterado: só mostra as diferenças. */
+export function comparar({ itens, formato }, contaId, e, hoje) {
+  const cartao = e.contas.find((c) => c.id === contaId)?.tipo === 'CREDIT', todos = e.lancamentos.filter((l) => l.contaId === contaId && l.moeda === 'BRL' && l.data <= somarDias(hoje, 5));
+  // Cada banco usa um sinal: na fatura, a compra costuma vir positiva. Vale o sentido em que mais coisa bate.
+  const [sentido, primeiros] = [cartao ? -1 : 1, cartao ? 1 : -1].map((s) => [s, casar(todos, itens, (x) => [x.valor * s])]).reduce((a, b) => (b[1].length > a[1].length ? b : a));
+  let pares = primeiros;
+  if (formato === 'pdf' || formato === 'texto') { // sinal em coluna separada, ou valor em dólar antes do valor em real
+    const l = new Set(pares.map((p) => p.l)), x = new Set(pares.map((p) => p.x));
+    pares = [...pares, ...casar(todos.filter((y) => !l.has(y)), itens.filter((y) => !x.has(y)), (y) => [...(y.marcado ? [] : [y.valor, -y.valor]), ...(cartao ? y.outros.flatMap((v) => [v, -v]) : [])])];
+  }
+  const achados = new Set(pares.map((p) => p.l)), lidos = new Set(pares.map((p) => p.x)), avulsos = itens.filter((x) => !(x.parcela > 1)), datas = (avulsos.length ? avulsos : itens).map((x) => x.data).sort(), de = datas[0], ate = datas.at(-1);
+  const inicio = todos.map((l) => l.data).sort()[0] ?? null, dataNoApp = (x) => (x.parcela > 1 ? somarMesesData(x.data, x.parcela - 1) : x.data);
+  const soltos = itens.filter((x) => !lidos.has(x)), antigos = soltos.filter((x) => !inicio || dataNoApp(x) < inicio);
+  const pagamento = (x) => PAGAMENTO.test(normalizar(x.descricao)) && x.valor * sentido > 0;
+  const valorReal = (x) => { const p = pares.find((y) => y.x === x); return p ? p.l.valor : x.valor * sentido; };
+  const total = cartao ? -soma(itens.filter((x) => !pagamento(x)), valorReal) : null, faturas = e.faturas.filter((f) => f.contaId === contaId && diasEntre(ate, f.vencimento) >= -5 && diasEntre(ate, f.vencimento) <= 45);
+  // O pagamento da fatura está no extrato da conta e no do cartão: sozinho, ele não prova que a conta escolhida é a certa.
+  const contam = itens.filter((x) => !(cartao && pagamento(x))), estranho = contam.filter((x) => lidos.has(x)).length < contam.length * 0.3;
+  return {
+    cartao, de, ate, inicio, lidos: itens.length, pares, antigos: antigos.length,
+    soNoArquivo: soltos.filter((x) => !antigos.includes(x)).map((x) => ({ ...x, valor: x.valor * sentido })).sort((a, b) => (a.data < b.data ? 1 : -1)),
+    soNoApp: todos.filter((l) => !achados.has(l) && l.data >= de && l.data <= ate && !(cartao && l.categoria.id === 'pagamento-cartao')).map((l) => ({ l, repete: pares.some((p) => p.l.valor === l.valor && Math.abs(diasEntre(p.l.data, l.data)) <= 1 && loja(p.l, { n: 0, de: 0 }) === loja(l, { n: 0, de: 0 })), naBorda: diasEntre(de, l.data) <= 2 || diasEntre(l.data, ate) <= 2 })),
+    repetidas: repetidos(itens.map((x, i) => ({ ...x, id: String(i), contaId, origem: 'pluggy', status: 'POSTED', valor: x.valor * sentido }))),
+    total, fatura: faturas.find((f) => f.total === total) ?? faturas.sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1))[0] ?? null, estranho,
+  };
+}

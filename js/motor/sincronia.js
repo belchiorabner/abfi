@@ -98,14 +98,38 @@ export function parearPagamentos(b, hoje) {
   }
   for (const id of usadas) b.executar('UPDATE transacoes SET pareada = 1 WHERE id = ?', id);
   // Sem nenhum cartão conectado, o pagamento da fatura é o único registro daquele gasto: conta como despesa.
-  const temCartao = b.um("SELECT 1 AS sim FROM contas WHERE tipo = 'CREDIT' AND ativa = 1 LIMIT 1");
+  const temCartao = b.um("SELECT 1 AS sim FROM contas WHERE tipo = 'CREDIT' AND origem = 'pluggy' AND ativa = 1 LIMIT 1");
   b.executar(`UPDATE transacoes SET categoriaAuto = ? WHERE origem = 'pluggy' AND valor < 0 AND categoriaAuto = ?`, ...(temCartao ? ['pagamento-cartao', 'cartao-externo'] : ['cartao-externo', 'pagamento-cartao']));
+  quitarManuais(b, hoje);
+}
+
+/**
+ * Fatura de cartão cadastrado à mão: acha na conta o débito de mesmo valor e a dá como paga. Esse débito conta como
+ * gasto, porque as compras desse cartão não aparecem no app. Valor redondo só vale se o banco já o tratar como cartão.
+ */
+export function quitarManuais(b, hoje) {
+  const faturas = b.todos("SELECT f.id, f.vencimento, f.total FROM faturas f JOIN contas c ON c.id = f.contaId WHERE c.origem = 'manual' ORDER BY f.vencimento"), deCartao = ['pagamento-cartao', 'cartao-externo'];
+  if (!faturas.length) return;
+  const debitos = b.todos("SELECT t.id, t.data, t.valor, t.categoriaAuto, t.categoriaUsuario FROM transacoes t JOIN contas c ON c.id = t.contaId WHERE c.tipo = 'BANK' AND t.valor < 0 AND t.pareada = 0 AND t.data <= ? ORDER BY t.data", hoje);
+  const usados = new Set();
+  for (const f of faturas) {
+    const d = debitos.find((x) => {
+      const dias = diasEntre(x.data, f.vencimento), categoria = x.categoriaUsuario ?? x.categoriaAuto;
+      return !usados.has(x.id) && -x.valor === f.total && dias >= -10 && dias <= 20 && (deCartao.includes(categoria) || (!x.categoriaUsuario && f.total % 100 !== 0));
+    });
+    if (!d) continue;
+    usados.add(d.id);
+    b.executar('UPDATE faturas SET pago = total, pagamentos = ? WHERE id = ?', JSON.stringify([{ data: d.data, valor: -d.valor }]), f.id);
+    b.executar("UPDATE transacoes SET categoriaAuto = 'cartao-externo' WHERE id = ? AND origem = 'pluggy'", d.id);
+  }
 }
 
 export function contasComSaldo(b, hoje) {
-  return b.todos(`SELECT c.*, CASE WHEN c.origem = 'manual'
+  // Cartão cadastrado à mão deve o que falta pagar das faturas informadas.
+  return b.todos(`SELECT c.*, CASE WHEN c.origem = 'manual' AND c.tipo = 'CREDIT'
+      THEN COALESCE((SELECT SUM(MAX(0, total - pago)) FROM faturas f WHERE f.contaId = c.id), 0) WHEN c.origem = 'manual'
       THEN c.saldo + COALESCE((SELECT SUM(valor) FROM transacoes t WHERE t.contaId = c.id AND t.data <= ?), 0) ELSE c.saldo END AS saldoAtual FROM contas c ORDER BY c.tipo, c.origem DESC, c.nome`, hoje)
-    .map(({ saldoAtual, saldo, ...c }) => ({ ...c, saldoInicial: c.origem === 'manual' ? saldo : null, saldo: saldoAtual }));
+    .map(({ saldoAtual, saldo, ...c }) => ({ ...c, saldoInicial: c.origem === 'manual' && c.tipo === 'BANK' ? saldo : null, saldo: saldoAtual }));
 }
 
 /** Uma foto do patrimônio por dia: é ela que desenha a linha de evolução. */
